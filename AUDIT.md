@@ -1,0 +1,179 @@
+# Audit brief: a post-quantum Safe owned by a wedgie
+
+Written 2026-11-30 for an auditor. Nothing here has been audited. It holds small test money only.
+
+## What it is
+
+A Safe (Ethereum, Base) whose only owner is a hash-signature key (SLH-DSA, NIST FIPS 205). The key is made
+on a wedgie (an RP2040 hardware signer with an Infineon OPTIGA Trust M secure chip). No elliptic-curve key
+can move the Safe's money. A normal browser wallet pays the gas, and can do nothing else.
+
+Use it at https://wedgie.dev/pqsafe.
+
+## Why
+
+A quantum computer breaks ECDSA and P-256. It does not break hash functions. SLH-DSA's security rests only
+on SHA-256 (second-preimage resistance and friends). Cost: big signatures and a lot of gas.
+
+## The parts
+
+| Part | Where | Commit |
+| --- | --- | --- |
+| Owner contract | `wedgie-pq` `contracts/src/SlhSigner.sol` (162 lines) | `9572773` |
+| Factory | `wedgie-pq` `contracts/src/SlhSafeFactory.sol` (51 lines) | `9572773` |
+| Signer, C | `wedgie-pq` `mp/slh/slh.c` (548 lines), built to `pqsafe_slh.mpy` | `9572773` |
+| Wedgie app | `wedgie-pqsafe` `pqsafe.py` (335 lines), `pqsafe_keccak.py` | `2341228` |
+| Web page | `wedgie-dev` `src/safe/pq.ts`, the PQ branches in `src/pages/safe.ts` | `c7a047f0` |
+| Browser verifier | `wedgie-dev` `src/pq/slh.ts` | `c7a047f0` |
+
+All repos: github.com/clawdbotatg. All MIT.
+
+Deployed:
+- `SlhSafeFactory` at `0xc7bdA0EF354ff3F547c0DFa15Cd56cfdD6746f62`, Ethereum and Base. Deployed with the
+  deterministic deployer `0x4e59b44847b379578588920cA78FbF26c0B4956C`, salt 0. No owner, no upgrade.
+- It uses Safe 1.4.1: SafeL2 `0x29fcB43b46531BcA003ddC8FCB67FFE91900C762`, proxy factory
+  `0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67`, fallback handler `0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99`.
+
+## The parameters
+
+SLH-DSA-SHA2-128f: n = 16, h' = 3, d = 22, a = 6, k = 33, w = 16. Signature 17,088 bytes. Public key 32
+bytes (PK.seed, PK.root). NIST level 1. The contract also checks SHA2-128s (7,856 bytes); the app never
+makes one.
+
+Signing is the "pure" form with an empty context: the signed message is `0x00 0x00 || safeTxHash` (34
+bytes). The randomizer is deterministic: `R = HMAC-SHA-256(SK.prf, PK.seed || message)[:16]`.
+
+## How a send works
+
+1. **Key.** The app writes 64 random bytes (the chip's own RNG) into Trust M data slot 9 (0xF1D9), typed as
+   a pre-shared secret: derive only, read never. It asks the chip for two 32-byte derives (TLS PRF SHA-256,
+   labels `slh-dsa safe owner 0 a` and `... b`). The first 48 bytes are SK.seed, SK.prf, PK.seed. The app
+   works out PK.root and saves the public key in flash.
+2. **Safe.** Anyone calls `factory.make(PK.seed, PK.root, true, n)`. It deploys `SlhSigner` (CREATE2, salt 0,
+   the key as constructor immutables) if it isn't there, then a Safe proxy with that contract as the one
+   owner, threshold 1, no modules, no guard. Both addresses depend only on the key and `n`.
+3. **Ask.** The page sends the Safe transaction's fields over USB (`pq_sign`). It never sends a hash.
+4. **Show.** The app checks the fields, works out the EIP-712 Safe transaction hash itself (its own
+   Keccak), and shows: amount, full `to` address, chain, Safe. Red lines for call data, delegatecall, or a
+   gas refund. Black screens, so it can't be taken for the normal Safe Signer.
+5. **Press.** Only a real press of the green button signs. Red, or two minutes, refuses.
+6. **Sign.** The app derives the key from the chip again, checks it matches the saved public key, signs
+   (about 8 seconds), and streams the signature out. The secret bytes are dropped after.
+7. **Check.** The page checks the wedgie's hash equals its own, then verifies the signature in the browser.
+8. **Execute.** A browser wallet calls `Safe.execTransaction` with a contract signature:
+   `owner (32) | offset 65 (32) | 0x00 | length (32) | signature`.
+9. **On chain.** Safe 1.4.1 calls the owner's `isValidSignature(bytes data, bytes sig)` (magic `0x20c13b0b`).
+   The contract takes `keccak256(data)`, which is the Safe transaction hash, and runs the full SLH-DSA
+   verify in Yul through the SHA-256 precompile. About 2.75M gas for the whole send.
+
+## Why we think it is secure
+
+- **The scheme.** Standard FIPS 205, standard parameter set, no changes. The C signer's output verifies in
+  OpenSSL. The Solidity verifier accepts the C signer's signatures and rejects tampered ones.
+- **Replay.** The signed message is the Safe transaction hash, which binds chain id, Safe address and nonce.
+  The Safe raises its nonce on every run. A fork test shows a replay is refused.
+- **Low gas can't pass a bad signature.** Every precompile call's success is ANDed into `ok`. A test runs
+  verify with too little gas and expects false or a revert, never true.
+- **Length.** A signature of the wrong length is refused before any hashing.
+- **No admin.** The owner contract has no setters: its key is immutable. The factory has no owner. A
+  front-run of `make` only makes the same contracts at the same addresses.
+- **What you see is what is signed.** The hash is worked out on the wedgie from the fields it shows. A
+  hacked page can't show one thing and get another signed, as long as the person reads the screen.
+- **The key.** The seed can't be read out of the secure chip. Signing needs a physical press.
+- **Firmware and app installs** are checked against a P-256 release signature on the wedgie.
+
+## What we trust
+
+- SHA-256.
+- Safe 1.4.1 and its proxy factory.
+- The SHA-256 precompile (address 2).
+- The wedgie's firmware and this app. They hold the derived secret key in RAM while signing.
+- The Trust M: its RNG, its derive, its "read never" rule.
+- The person reading the wedgie's screen.
+
+Still elliptic-curve, so not post-quantum: the P-256 release signature on firmware and apps, the TLS to
+wedgie.dev, and the wallet that pays gas. The gas wallet can't move the Safe's money. A forged firmware
+release could.
+
+## Known weak spots
+
+1. **The seed slot is not locked.** Firmware could rewrite it (the key is lost, and the money with it) or
+   set new metadata. Locking is permanent, so it waits.
+2. **The chip derives any label.** Bad firmware can repeat the app's 2 derives, then export SK.seed and SK.prf. The
+   chip does not show or approve what it derives.
+3. **The key is in RP2040 RAM while signing.** No secure memory. Not constant time. Fault and side-channel
+   attacks are not considered.
+4. **The screen title always says "Send X ETH?".** A token transfer shows "Send 0 ETH?" plus a red
+   "N bytes it can't read". There is no clear signing of call data yet. It warns; it does not refuse.
+5. **`to`, value and nonce are not checked against anything.** The app signs whatever fields it is sent,
+   after showing them. The nonce and the gas fields that are zero are not shown.
+6. **One key, no rotation.** SLH-DSA is stateless and safe for many signatures (2^64 at this level). There
+   is no way to change the key except moving the money to a new Safe.
+7. **Safe owners can be changed by the Safe.** A signed transaction with call data could add an ECDSA owner
+   or a module. The wedgie would show only the red "can't read" line.
+8. **Gas.** 2.75M per send. If gas limits or precompile prices change, sends could get stuck. The verify is
+   `view` and has no state.
+9. **Testing.** Six test vectors, one tamper test per kind, a fork test. No fuzzing. No NIST ACVP vectors
+   run against the contract. The Yul was written by a model and read by nobody else.
+10. **Real hardware.** Run end to end on a virtual wedgie with a fake Trust M. Barely run on a real one.
+
+## What we want checked
+
+**SlhSigner.sol (the most important)**
+- Is the Yul exactly FIPS 205 verify for both sets? The digest split (FORS indices, tree, leaf), every
+  ADRS layout (22-byte compressed form), the WOTS checksum, the FORS and Merkle left/right order.
+- Memory: `buf`, `big`, `tmp` offsets and sizes. Does any write land outside what was reserved? Is
+  `memory-safe` true? The code hashes into scratch space at 0.
+- 16-byte values sit in the top half of a word. Is the low half ever hashed or compared?
+- The final check compares only the top 128 bits. Anything else that should be compared?
+- Can any input make `ok` true without a valid signature? Short calldata, dirty high bytes, a precompile
+  that fails, gas tricks (the 63/64 rule).
+- The two `isValidSignature` forms. Can the legacy `bytes` form be fed data whose keccak is useful to an
+  attacker, through a path other than the Safe? (Any caller can ask; it is `view`.)
+- A signature for Safe A used on Safe B with the same owner contract: the hash binds the Safe address. Is
+  there any path where it doesn't?
+
+**SlhSafeFactory.sol**
+- Does `ownerOf` / `safeOf` always match what `make` deploys?
+- Front-running `make`, or deploying the owner first by another path.
+- The `setup` call: no module, no delegatecall, the right fallback handler.
+
+**slh.c**
+- Matches FIPS 205 sign. The randomizer. Any secret left in the state buffer or on the stack.
+- It builds one piece at a time to fit in RAM. Any piece ordering or reuse bug.
+
+**pqsafe.py**
+- The Safe transaction hash (domain and type hashes, field order, padding).
+- Field checks: sizes, negative numbers, `operation`, odd hex, the 4096-byte data cap.
+- Can anything sign without a real press? Can a USB message skip the question?
+- The check that the chip's key equals the saved key.
+- Does the secret outlive the signing?
+
+**The page (`pq.ts`, `safe.ts`)**
+- The contract signature packing, alone and beside other owners' signatures (`packSignatures`).
+- Signed transactions are kept in the browser and posted to Safe's service and Instant Wallet's queue. Is
+  anything sensitive in them? (We think no: a signature is public once it runs.)
+- A localhost-only test hook (`?fork=`) points reads and the wallet at a local node. Can it be reached off
+  localhost?
+
+## How to run the tests
+
+```
+cd contracts && forge test                         # the verifier against the C signer's vectors
+cc -O2 -DSLH_HOST -o /tmp/slhhost mp/slh/slh.c
+python3 tools/check_slh.py /tmp/slhhost            # C signer, verified by OpenSSL
+forge test --ffi --fork-url <Base RPC>             # a real Safe 1.4.1: make, send, replay refused
+```
+
+In `wedgie-dev`: `node tools/test_slh.mjs` (the browser verifier), `node tools/emu.mjs --local` (a virtual
+wedgie; open `/pqsafe?fork=<anvil port>` on it).
+
+## Numbers
+
+| | 128f | 128s |
+| --- | --- | --- |
+| Signature | 17,088 B | 7,856 B |
+| Sign on an RP2040 | 8.2 s | 170 s |
+| Gas for a Safe send | about 2.75M | about 1.1M |
+
+Owner contract deploy: 652k gas. Safe proxy: 259k.
