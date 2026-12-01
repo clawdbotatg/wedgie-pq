@@ -22,7 +22,7 @@ on SHA-256 (second-preimage resistance and friends). Cost: big signatures and a 
 | Owner contract | `wedgie-pq` `contracts/src/SlhSigner.sol` (162 lines) | `9572773` |
 | Factory | `wedgie-pq` `contracts/src/SlhSafeFactory.sol` (51 lines) | `9572773` |
 | Signer, C | `wedgie-pq` `mp/slh/slh.c` (548 lines), built to `pqsafe_slh.mpy` | `9572773` |
-| Wedgie app | `wedgie-pqsafe` `pqsafe.py` (335 lines), `pqsafe_keccak.py` | `2341228` |
+| Wedgie app | `wedgie-pqsafe` `pqsafe.py`, `pqsafe_keccak.py` | `9c08d79` (version 2) |
 | Web page | `wedgie-dev` `src/safe/pq.ts`, the PQ branches in `src/pages/safe.ts` | `c7a047f0` |
 | Browser verifier | `wedgie-dev` `src/pq/slh.ts` | `c7a047f0` |
 
@@ -54,9 +54,12 @@ bytes). The randomizer is deterministic: `R = HMAC-SHA-256(SK.prf, PK.seed || me
    owner, threshold 1, no modules, no guard. Both addresses depend only on the key and `n`.
 3. **Ask.** The page sends the Safe transaction's fields over USB (`pq_sign`). It never sends a hash.
 4. **Show.** The app checks the fields, works out the EIP-712 Safe transaction hash itself (its own
-   Keccak), and shows: amount, full `to` address, chain, Safe. Red lines for call data, delegatecall, or a
-   gas refund. Black screens, so it can't be taken for the normal Safe Signer.
-5. **Press.** Only a real press of the green button signs. Red, or two minutes, refuses.
+   Keccak), and shows: the whole amount, the whole `to` address, chain, the whole Safe address. Black
+   screens, so it can't be taken for the normal Safe Signer.
+5. **Press.** A plain ETH send: one real press of green signs. Call data or an unknown chain: a "Careful"
+   page, hold green 3 seconds. Delegatecall, a call to the Safe itself, or a gas refund: a red page that
+   says what it can take and who gets it, hold green 6 seconds. It warns; it never refuses. Red, or two
+   minutes, says no. Not shown: the nonce, and gas fields that pay nothing.
 6. **Sign.** The app derives the key from the chip again, checks it matches the saved public key, signs
    (about 8 seconds), and streams the signature out. The secret bytes are dropped after.
 7. **Check.** The page checks the wedgie's hash equals its own, then verifies the signature in the browser.
@@ -77,8 +80,9 @@ bytes). The randomizer is deterministic: `R = HMAC-SHA-256(SK.prf, PK.seed || me
 - **Length.** A signature of the wrong length is refused before any hashing.
 - **No admin.** The owner contract has no setters: its key is immutable. The factory has no owner. A
   front-run of `make` only makes the same contracts at the same addresses.
-- **What you see is what is signed.** The hash is worked out on the wedgie from the fields it shows. A
-  hacked page can't show one thing and get another signed, as long as the person reads the screen.
+- **What you see is what is signed.** The hash is worked out on the wedgie from the fields it is sent. It
+  shows the amount, `to`, chain and Safe in full, and a warning page for anything that isn't a plain send.
+  It can't say what call data does, and it doesn't show the nonce.
 - **The key.** The seed can't be read out of the secure chip. Signing needs a physical press.
 - **Firmware and app installs** are checked against a P-256 release signature on the wedgie.
 
@@ -103,14 +107,15 @@ release could.
    chip does not show or approve what it derives.
 3. **The key is in RP2040 RAM while signing.** No secure memory. Not constant time. Fault and side-channel
    attacks are not considered.
-4. **The screen title always says "Send X ETH?".** A token transfer shows "Send 0 ETH?" plus a red
-   "N bytes it can't read". There is no clear signing of call data yet. It warns; it does not refuse.
+4. **It can't read call data.** A token transfer shows "Send 0 ETH?", then a "Careful" page: "Calls it
+   with N bytes this app can't read". Hold green 3 seconds and it signs. It warns; it does not refuse.
 5. **`to`, value and nonce are not checked against anything.** The app signs whatever fields it is sent,
    after showing them. The nonce and the gas fields that are zero are not shown.
 6. **One key, no rotation.** SLH-DSA is stateless and safe for many signatures (2^64 at this level). There
    is no way to change the key except moving the money to a new Safe.
 7. **Safe owners can be changed by the Safe.** A signed transaction with call data could add an ECDSA owner
-   or a module. The wedgie would show only the red "can't read" line.
+   or a module. The wedgie shows a red page ("Calls the Safe itself. It can change the owner.") and
+   signs after a 6 second hold.
 8. **Gas.** 2.75M per send. If gas limits or precompile prices change, sends could get stuck. The verify is
    `view` and has no state.
 9. **Testing.** Six test vectors, one tamper test per kind, a fork test. No fuzzing. No NIST ACVP vectors

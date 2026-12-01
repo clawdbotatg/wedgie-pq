@@ -7,7 +7,7 @@
 - Built and live: the owner contract, the factory (Ethereum, Base), the wedgie app (PQ Safe Signer), the page.
 - Works end to end on a virtual wedgie against an Ethereum fork.
 - One audit pass done: Claude Mythos 5.2, 2026-11-30, by reading only. It ran nothing.
-- Nothing below is fixed yet.
+- Fixed so far: F1, F2, F3, F11 (app version 2, 2026-11-30). The rest is open.
 
 ## What the first audit said
 
@@ -22,9 +22,9 @@ wedgie, both Keccak codes, the browser verifier, and the contract-signature pack
 
 | # | Severity | Where | What is wrong | Fix | Status |
 | --- | --- | --- | --- | --- | --- |
-| F1 | High | `pqsafe.py` `tx_lines`, `on_sign` | The gas refund fields are signed but shown as one line, "! pays a gas refund". A bad page can set `baseGas`, `gasPrice`, `gasToken`, `refundReceiver` so the refund pays the whole balance, or any token, to an attacker. | Refuse unless all four are zero. | open |
-| F2 | High | `pqsafe.py` `on_sign` | Delegatecall and call data are warned, not refused. "Send 0 ETH?" plus one red line can hand over the Safe, or add an ECDSA owner or a module. | Refuse delegatecall. Refuse a call to the Safe itself. See "The decision" for other call data. | open |
-| F3 | Medium, unsure | `pqsafe.py` `ask` | The amount in the title is up to 78 digits. The red lines are drawn last with no limit, so a long title may push them under the buttons. | Draw warnings first. Refuse if the lines don't fit. Cap the amount's length. Test it on the screen. | open |
+| F1 | High | `pqsafe.py` `tx_lines`, `on_sign` | The gas refund fields are signed but shown as one line, "! pays a gas refund". A bad page can set `baseGas`, `gasPrice`, `gasToken`, `refundReceiver` so the refund pays the whole balance, or any token, to an attacker. | Its own red screen: what it pays, in which token, to whom, and that it can be all of it. Hold green 6 s. | fixed, v2 |
+| F2 | High | `pqsafe.py` `on_sign` | Delegatecall and call data are warned, not refused. "Send 0 ETH?" plus one red line can hand over the Safe, or add an ECDSA owner or a module. | Delegatecall and a call to the Safe itself: a red screen that says it can take everything, hold green 6 s. Other call data: "Careful", hold 3 s. | fixed, v2 |
+| F3 | Medium, unsure | `pqsafe.py` `ask` | The amount in the title is up to 78 digits. The red lines are drawn last with no limit, so a long title may push them under the buttons. | It was real: three warnings went under the buttons. Warnings now get their own pages. Nothing is drawn past the buttons: too much is an error. The whole amount is shown, however long. `tools/pqchip.mjs` reads the screen. | fixed, v2 |
 | F4 | Medium | the key | The key is only as safe as the firmware. The seed passes through RP2040 RAM when made. The slot is not locked. Anything that reaches the chip can run the two derives. The RP2040 has no secure boot. | Lock the slot (permanent: ask first). Say the physical-access limit plainly. Look at binding the derive to a shielded connection. | open |
 | F5 | Medium | `pqsafe.py` `on_sign`, `slh.c` | Secrets are dropped, not erased: `bytes` copies in Python, stack buffers in C (`blk`, `pad`, `x`, `sk`). No `try/finally`. | Bytearrays, zeroed in `finally`. A wipe call for the C state. Zero the C buffers. | open |
 | F6 | Medium/low | `slh.c`, streaming in `on_sign` | One glitched signature makes an upper one-time key sign a wrong root. That plus one good signature is two messages under a one-time key. Each part is sent before anything is checked. | Compute each layer twice and compare before sending. Costs time: measure it. | open |
@@ -32,7 +32,7 @@ wedgie, both Keccak codes, the browser verifier, and the contract-signature pack
 | F8 | Low | `SlhSafeFactory.make` | Not idempotent. Someone who makes Safe `n` first through Safe's own factory makes `make(..., n)` revert. One wasted transaction; another `n` works. | Skip the proxy call when `safeOf` has code. Needs a new factory address. | open |
 | F9 | Low | `pq.ts` `ownerOf`, `safeOf` | The deposit address comes from an RPC answer. Nothing recomputes it. | Recompute both CREATE2 addresses in the page. Show the Safe address on the wedgie. Sign and `eth_call` a zero-value transaction before money goes in. | open |
 | F10 | Low | `slh.c` `py_fors`, `py_layer`, `slh_begin` | No stage guard. Calling them out of order can reuse a one-time key. The app calls them in order. | A stage counter in the state. | open |
-| F11 | Low | `pqsafe.py` field checks | `_num` takes floats and booleans. Unknown chains are signed as "chain N" with "ETH" in the title. Amounts under 1 gwei are not shown. The Safe address shows 14 of 40 digits. | Only ints and decimal strings. Refuse unknown chains. Show the whole amount and the whole Safe address. | open |
+| F11 | Low | `pqsafe.py` field checks | `_num` takes floats and booleans. Unknown chains are signed as "chain N" with "ETH" in the title. Amounts under 1 gwei are not shown. The Safe address shows 14 of 40 digits. | Only ints and digit strings. An unknown chain is a warning page (hold 3 s) and says "coins", not ETH. The whole amount and both whole addresses are shown. | fixed, v2 |
 | F12 | Low | tests | The fork test passes silently with no fork. The low-gas test asserts less than AUDIT.md says. No wrong-length test. The replay check is a bare `expectRevert`. | `vm.skip`. Assert "never true" at many gas levels on every vector. A length test. Expect the exact revert. | open |
 | F13 | Low | `SlhSigner.verify` | `returndatasize()` is not checked after precompile calls. Still fails closed as far as the auditor could see. | `eq(returndatasize(), 32)` in each `ok`. Needs a new factory address. | open |
 | F14 | Info | keys | One seed must not be used for both parameter sets. The app only makes 128f. | Keep it that way. Say so in the code. | open |
@@ -53,17 +53,21 @@ wedgie, both Keccak codes, the browser verifier, and the contract-signature pack
 
 AUDIT.md gets these fixed with the first round of work.
 
-## The decision: refuse or warn
+## The decision: warn, never refuse
 
-Safe Signer's rule is "warn, don't block": a call it can't read is a big red page, and green still signs.
-That works there because it reads most calls. PQ Safe Signer reads none, so its warning says nothing.
+Austin, 2026-11-30: the person can do what they want. The app warns. So, in app version 2:
 
-Plan: **PQ Safe Signer refuses what it can't show.**
-- Refuse: any gas refund, delegatecall, a call to the Safe itself, an unknown chain.
-- Call data to another contract: refuse too, until the app reads it. Then token sends work again, shown as
-  "Send 100 USDC to ...". Until then the page offers ETH sends only.
+| What it is | What the wedgie does |
+| --- | --- |
+| A plain ETH send | One black screen: amount, to, chain, Safe. Press green. |
+| Call data to another contract, or an unknown chain | That screen (next), then "Careful" and why. Hold green 3 seconds. |
+| Delegatecall, a call to the Safe itself, a gas refund | That screen (next), then a red "! WARNING !" screen that says what it can take and who gets it. Hold green 6 seconds. |
 
-Open: Austin has not said yes to this yet.
+- A tap never answers a warning. A shorter hold doesn't either.
+- Red says no on every page.
+- Every warning is on a page of its own lines. None can be pushed under the buttons.
+- Still open: the app can't say what call data does. It needs a reader (ERC-7730 descriptors, as Safe Signer has).
+  Then a token send shows as "Send 100 USDC to ...".
 
 ## Attack it from different angles
 
@@ -78,9 +82,9 @@ One model reading the code once is not an audit. Each angle below finds what the
    never return true without enough gas. Also with the precompile replaced by an empty account.
 4. **A second verifier.** Write the verify again in plain Solidity, no Yul, slow. Fuzz the two against each
    other. A bug has to be in both to hide.
-5. **The app on a virtual wedgie.** A test that sends every bad transaction (refund, delegatecall, self
-   call, long amount, unknown chain, odd numbers) and reads the real screen: refused, or every warning
-   visible. Also: no USB message signs without a real press, and none is handled while a question is up.
+5. **The app on a virtual wedgie.** Done: `wedgie-dev/tools/pqchip.mjs`. It sends every bad transaction
+   (refund, delegatecall, self call, the longest amount, an unknown chain, odd numbers), reads the real
+   screen, and checks a tap or a short hold never signs and a USB message can't press.
 6. **The C signer under faults.** Flip a bit in each step on the host build and see what leaves the device.
    After F6: nothing wrong may be sent.
 7. **Memory.** After a signature, dump the virtual RP2040's RAM and search it for the secret key (F5).
@@ -96,7 +100,7 @@ One model reading the code once is not an audit. Each angle below finds what the
 
 ## The order
 
-1. F1, F2, F3, F11: the app refuses what it can't show. Angle 5 written with it. New app release.
+1. Done (app version 2): F1, F2, F3, F11. The app warns and makes you hold. Angle 5 written with it.
 2. F5, F7, F10, F14: the app and signer clean up after themselves. Angle 7.
 3. F12 and angles 1, 2, 3: the tests the brief claimed, and the standard vectors.
 4. F8, F13 and angle 4: the contract fixes. A new factory address, so do them once, after the fuzzing.
@@ -106,4 +110,4 @@ One model reading the code once is not an audit. Each angle below finds what the
 8. F9, F15, angle 10: the page.
 9. People and a bounty (angles 9, 12).
 
-Until step 1 ships: small money only, and read the wedgie's screen.
+Still: small money only, and read the wedgie's screen.
