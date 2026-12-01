@@ -1,34 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {Test, console} from "forge-std/Test.sol";
+import {console} from "forge-std/Test.sol";
 import {SlhSigner} from "../src/SlhSigner.sol";
+import {SlhBase} from "./SlhBase.sol";
 
 /// Signatures in vectors.json come from the wedgie's own signer (mp/slh/slh.c), which OpenSSL also accepts.
-contract SlhSignerTest is Test {
-    struct V {
-        bool fast;
-        bytes32 hash;
-        bytes16 root;
-        bytes16 seed;
-        bytes sig;
-    }
-
-    function vectors() internal view returns (V[] memory vs) {
-        string memory j = vm.readFile("test/vectors.json");
-        vs = new V[](6);
-        for (uint256 i = 0; i < 6; i++) {
-            string memory at = string.concat(".[", vm.toString(i), "].");
-            vs[i] = V({
-                fast: vm.parseJsonBool(j, string.concat(at, "fast")),
-                hash: sha256(abi.encodePacked("slh vector ", i)),      // what each vector signed
-                root: bytes16(vm.parseJsonBytes(j, string.concat(at, "root"))),
-                seed: bytes16(vm.parseJsonBytes(j, string.concat(at, "seed"))),
-                sig: vm.parseJsonBytes(j, string.concat(at, "sig"))
-            });
-        }
-    }
-
+contract SlhSignerTest is SlhBase {
     function test_good_and_bad() public {
         V[] memory vs = vectors();
         assertEq(vs.length, 6);
@@ -58,15 +36,30 @@ contract SlhSignerTest is Test {
         }
     }
 
-    /// Too little gas must fail, never pass.
-    function test_low_gas() public {
-        V memory v = vectors()[0];
-        SlhSigner s = new SlhSigner(v.seed, v.root, v.fast);
-        for (uint256 g = 30000; g < 900000; g += 17000) {
-            (bool ran, bytes memory out) = address(s).staticcall{gas: g}(abi.encodeCall(SlhSigner.verify, (v.hash, v.sig)));
-            if (ran && abi.decode(out, (bool))) {
-                assertGt(g, 400000);
+    /// A signature of the wrong length is refused before any hashing: with 30,000 gas, far too little for
+    /// one honest check (700,000 and up), the contract still answers, and the answer is no.
+    function test_wrong_length() public {
+        V[] memory vs = vectors();
+        for (uint256 i = 0; i < vs.length; i++) {
+            V memory v = vs[i];
+            SlhSigner s = new SlhSigner(v.seed, v.root, v.fast);
+            SlhSigner other = new SlhSigner(v.seed, v.root, !v.fast);
+            uint256 n = v.sig.length;
+            assertEq(n, sigLen(v.fast));
+            uint256[12] memory lens = [0, 1, 15, 16, 32, n - 16, n - 1, n + 1, n + 16, n + 32, 2 * n, sigLen(!v.fast)];
+            for (uint256 k = 0; k < lens.length; k++) {
+                bytes memory sig = new bytes(lens[k]);
+                for (uint256 b = 0; b < sig.length; b++) sig[b] = v.sig[b % n];
+                (bool ran, bool yes) = askGas(address(s), abi.encodeCall(SlhSigner.verify, (v.hash, sig)), 30000);
+                assertTrue(ran, "a wrong length must be answered, not run out of gas");
+                assertFalse(yes);
+                assertEq(s.isValidSignature(v.hash, sig), bytes4(0xffffffff));
+                assertEq(s.isValidSignature(abi.encodePacked(v.hash), sig), bytes4(0xffffffff));
+                assertFalse(other.verify(v.hash, sig));         // the other set, with either length
             }
         }
     }
+
+    // Too little gas, and a broken SHA-256 precompile: Gas.t.sol. NIST's vectors: Acvp.t.sol.
+    // Random keys against OpenSSL: Fuzz.t.sol.
 }

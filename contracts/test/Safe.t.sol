@@ -19,13 +19,15 @@ interface ISafe {
         external payable returns (bool);
 }
 
-/// A real Safe 1.4.1 whose only owner is an SLH-DSA key sends ETH. Needs a fork and the C signer:
-///   cc -O2 -DSLH_HOST -o /tmp/slhhost ../mp/slh/slh.c
+/// A real Safe 1.4.1 whose only owner is an SLH-DSA key sends ETH. Needs a fork (it skips without one) and
+/// --ffi for the C signer, which it builds itself:
 ///   forge test --ffi --match-contract SafeTest --fork-url <an Alchemy URL> -vv
 contract SafeTest is Test {
     address constant FACTORY = 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67;
     address constant SAFE_L2 = 0x29fcB43b46531BcA003ddC8FCB67FFE91900C762;
     address constant HANDLER = 0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99;
+    // the C signer, built for this computer when it is missing or older than its source
+    string constant HOST = "mkdir -p cache && { test cache/slhhost -nt ../mp/slh/slh.c || cc -O2 -DSLH_HOST -o cache/slhhost ../mp/slh/slh.c; }";
     string constant SK = "000102030405060708090a0b0c0d0e0f";
     string constant PRF = "101112131415161718191a1b1c1d1e1f";
     string constant SEED = "202122232425262728292a2b2c2d2e2f";
@@ -35,7 +37,7 @@ contract SafeTest is Test {
         c[0] = "bash";
         c[1] = "-c";
         // root and signature, one hex string
-        c[2] = string.concat("/tmp/slhhost ", fast ? "1 " : "0 ", SK, " ", PRF, " ", SEED, " $(echo 0000", vm.toString(abi.encodePacked(hash)), " | sed s/0x//) | tr -d '\\n' | sed s/0x//");
+        c[2] = string.concat(HOST, " && cache/slhhost ", fast ? "1 " : "0 ", SK, " ", PRF, " ", SEED, " $(echo 0000", vm.toString(abi.encodePacked(hash)), " | sed s/0x//) | tr -d '\\n' | sed s/0x//");
         bytes memory out = vm.ffi(c);
         root = bytes16(out);
         sig = new bytes(out.length - 16);
@@ -43,7 +45,10 @@ contract SafeTest is Test {
     }
 
     function send(bool fast) internal {
-        if (FACTORY.code.length == 0) return;      // no fork
+        if (FACTORY.code.length == 0) {
+            vm.skip(true, "no fork: needs --ffi --fork-url <an Alchemy URL, Ethereum or Base>");
+            return;
+        }
         (bytes16 root,) = sign(fast, bytes32(0));
         bytes16 seed = bytes16(vm.parseBytes(string.concat("0x", SEED)));
         SlhSafeFactory f = new SlhSafeFactory();
@@ -54,7 +59,7 @@ contract SafeTest is Test {
         assertEq(s, saidSafe);
         (, address s1) = f.make(seed, root, fast, 1);          // a second Safe, the same owner contract
         assertEq(s1, f.safeOf(seed, root, fast, 1));
-        vm.expectRevert();
+        vm.expectRevert(bytes("Create2 call failed"));         // Safe's proxy factory: that Safe is made already
         f.make(seed, root, fast, 0);
         SlhSigner owner = SlhSigner(o);
         ISafe safe = ISafe(s);
@@ -78,9 +83,24 @@ contract SafeTest is Test {
         uint256 total = 21000 + data + g;
         console.log(fast ? "128f" : "128s", "run", g);
         console.log("  whole transaction", total > floor ? total : floor);
-        // the same signature can't be used again, and a wrong one is refused
-        vm.expectRevert();
+        // The same signature can't be used again: the Safe's nonce moved on, so the hash is another one,
+        // the owner contract says no, and the Safe stops with GS024 ("invalid contract signature").
+        vm.expectRevert(bytes("GS024"));
         safe.execTransaction(to, 0.25 ether, "", 0, 0, 0, 0, address(0), payable(0), sigs);
+        // A fresh signature for the next send, one bit wrong: the same refusal. Right: it sends.
+        (, bytes memory sig1) = sign(fast, safe.getTransactionHash(to, 0.25 ether, "", 0, 0, 0, 0, address(0), address(0), 1));
+        sig1[sig1.length / 2] ^= 0x01;
+        vm.expectRevert(bytes("GS024"));
+        safe.execTransaction(to, 0.25 ether, "", 0, 0, 0, 0, address(0), payable(0),
+            abi.encodePacked(uint256(uint160(address(owner))), uint256(65), uint8(0), sig1.length, sig1));
+        sig1[sig1.length / 2] ^= 0x01;
+        // signed for 0.25 ETH, sent as 0.5: refused
+        vm.expectRevert(bytes("GS024"));
+        safe.execTransaction(to, 0.5 ether, "", 0, 0, 0, 0, address(0), payable(0),
+            abi.encodePacked(uint256(uint160(address(owner))), uint256(65), uint8(0), sig1.length, sig1));
+        assertTrue(safe.execTransaction(to, 0.25 ether, "", 0, 0, 0, 0, address(0), payable(0),
+            abi.encodePacked(uint256(uint160(address(owner))), uint256(65), uint8(0), sig1.length, sig1)));
+        assertEq(to.balance - had, 0.5 ether);
     }
 
     function test_small() public { send(false); }
