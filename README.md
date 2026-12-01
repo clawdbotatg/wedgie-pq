@@ -67,7 +67,7 @@ The signature matched `ref/wots.py` exactly.
 ## SLH-DSA (the standard, one key for good)
 
 `mp/slh/slh.c`: SLH-DSA signing (NIST FIPS 205), the SHA2-128s and SHA2-128f sets, as a native module
-(4.7 KB). One key signs any number of times: no counter, no next key. Made in pieces of at most 704
+(5.3 KB). One key signs any number of times: no counter, no next key. Made in pieces of at most 704
 bytes, so it fits a wedgie's RAM. OpenSSL verifies its signatures.
 
 ```sh

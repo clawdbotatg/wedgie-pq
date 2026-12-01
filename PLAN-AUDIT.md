@@ -7,7 +7,7 @@
 - Built and live: the owner contract, the factory (Ethereum, Base), the wedgie app (PQ Safe Signer), the page.
 - Works end to end on a virtual wedgie against an Ethereum fork.
 - One audit pass done: Claude Mythos 5.2, 2026-11-30, by reading only. It ran nothing.
-- Fixed so far: F1, F2, F3, F11 (app version 2, 2026-11-30). The rest is open.
+- Fixed so far: F1, F2, F3, F11 (app version 2, 2026-11-30); F5, F10, F14 (version 3, 2026-12-01). The rest is open.
 
 ## What the first audit said
 
@@ -26,16 +26,16 @@ wedgie, both Keccak codes, the browser verifier, and the contract-signature pack
 | F2 | High | `pqsafe.py` `on_sign` | Delegatecall and call data are warned, not refused. "Send 0 ETH?" plus one red line can hand over the Safe, or add an ECDSA owner or a module. | Delegatecall and a call to the Safe itself: a red screen that says it can take everything, hold green 6 s. Other call data: "Careful", hold 3 s. | fixed, v2 |
 | F3 | Medium, unsure | `pqsafe.py` `ask` | The amount in the title is up to 78 digits. The red lines are drawn last with no limit, so a long title may push them under the buttons. | It was real: three warnings went under the buttons. Warnings now get their own pages. Nothing is drawn past the buttons: too much is an error. The whole amount is shown, however long. `tools/pqchip.mjs` reads the screen. | fixed, v2 |
 | F4 | Medium | the key | The key is only as safe as the firmware. The seed passes through RP2040 RAM when made. The slot is not locked. Anything that reaches the chip can run the two derives. The RP2040 has no secure boot. | Lock the slot (permanent: ask first). Say the physical-access limit plainly. Look at binding the derive to a shielded connection. | open |
-| F5 | Medium | `pqsafe.py` `on_sign`, `slh.c` | Secrets are dropped, not erased: `bytes` copies in Python, stack buffers in C (`blk`, `pad`, `x`, `sk`). No `try/finally`. | Bytearrays, zeroed in `finally`. A wipe call for the C state. Zero the C buffers. | open |
+| F5 | Medium | `pqsafe.py` `on_sign`, `slh.c` | Secrets are dropped, not erased: `bytes` copies in Python, stack buffers in C (`blk`, `pad`, `x`, `sk`). No `try/finally`. | The key is a bytearray, zeroed in `finally`. `wipe()` zeros the C state and the stack it used. The PRF and the HMAC zero their buffers. The chip driver's answers are plain bytes, so the app then takes all free memory once (it comes zeroed) and lets it go. `tools/pqchip.mjs` signs, then searches the virtual chip's RAM: nothing found. It finds the key with version 2. | fixed, v3 |
 | F6 | Medium/low | `slh.c`, streaming in `on_sign` | One glitched signature makes an upper one-time key sign a wrong root. That plus one good signature is two messages under a one-time key. Each part is sent before anything is checked. | Compute each layer twice and compare before sending. Costs time: measure it. | open |
-| F7 | Low | `pqsafe.py` `find_key`, `on_make` | A seed already in the slot is adopted with no clear question. A wedgie pre-seeded with a known secret gives away the key. | Always write a fresh seed when no public key is saved, or ask "reuse?" plainly. | open |
+| F7 | Low | `pqsafe.py` `find_key`, `on_make` | A seed already in the slot is adopted with no clear question. A wedgie pre-seeded with a known secret gives away the key. | The question now says the secret is already there and to press no if you didn't put it there. Still open: a way to write a fresh one from that screen (it must not be the default: a wiped wedgie's Safe key lives there). | partly, v3 |
 | F8 | Low | `SlhSafeFactory.make` | Not idempotent. Someone who makes Safe `n` first through Safe's own factory makes `make(..., n)` revert. One wasted transaction; another `n` works. | Skip the proxy call when `safeOf` has code. Needs a new factory address. | open |
 | F9 | Low | `pq.ts` `ownerOf`, `safeOf` | The deposit address comes from an RPC answer. Nothing recomputes it. | Recompute both CREATE2 addresses in the page. Show the Safe address on the wedgie. Sign and `eth_call` a zero-value transaction before money goes in. | open |
-| F10 | Low | `slh.c` `py_fors`, `py_layer`, `slh_begin` | No stage guard. Calling them out of order can reuse a one-time key. The app calls them in order. | A stage counter in the state. | open |
+| F10 | Low | `slh.c` `py_fors`, `py_layer`, `slh_begin` | No stage guard. Calling them out of order can reuse a one-time key. The app calls them in order. | The state counts FORS trees and layers. A step out of order raises "out of order". `root()` alone leaves it unable to sign. | fixed, v3 |
 | F11 | Low | `pqsafe.py` field checks | `_num` takes floats and booleans. Unknown chains are signed as "chain N" with "ETH" in the title. Amounts under 1 gwei are not shown. The Safe address shows 14 of 40 digits. | Only ints and digit strings. An unknown chain is a warning page (hold 3 s) and says "coins", not ETH. The whole amount and both whole addresses are shown. | fixed, v2 |
 | F12 | Low | tests | The fork test passes silently with no fork. The low-gas test asserts less than AUDIT.md says. No wrong-length test. The replay check is a bare `expectRevert`. | `vm.skip`. Assert "never true" at many gas levels on every vector. A length test. Expect the exact revert. | open |
 | F13 | Low | `SlhSigner.verify` | `returndatasize()` is not checked after precompile calls. Still fails closed as far as the auditor could see. | `eq(returndatasize(), 32)` in each `ok`. Needs a new factory address. | open |
-| F14 | Info | keys | One seed must not be used for both parameter sets. The app only makes 128f. | Keep it that way. Say so in the code. | open |
+| F14 | Info | keys | One seed must not be used for both parameter sets. The app only makes 128f. | Said in the code (`parts`). | fixed, v3 |
 | F15 | Info | the queue | A posted 1-of-1 signature can be run by whoever holds it while the nonce is current. | Say so on the page. A reject is a real transaction. | open |
 
 ### What AUDIT.md says too strongly
@@ -87,7 +87,8 @@ One model reading the code once is not an audit. Each angle below finds what the
    screen, and checks a tap or a short hold never signs and a USB message can't press.
 6. **The C signer under faults.** Flip a bit in each step on the host build and see what leaves the device.
    After F6: nothing wrong may be sent.
-7. **Memory.** After a signature, dump the virtual RP2040's RAM and search it for the secret key (F5).
+7. **Memory.** Done: `wedgie-dev/tools/pqchip.mjs` signs on a virtual RP2040, checks the signature in
+   OpenSSL, then searches all its RAM for the secret key, whole and in halves.
 8. **The real chip.** On a real Trust M: can the slot's metadata be set back to readable? Can a second app
    derive the same key? What does locking change? Then lock one spare chip and try again.
 9. **More readers.** A second model pass with the fixes in, given the device code the first could not see
@@ -101,7 +102,7 @@ One model reading the code once is not an audit. Each angle below finds what the
 ## The order
 
 1. Done (app version 2): F1, F2, F3, F11. The app warns and makes you hold. Angle 5 written with it.
-2. F5, F7, F10, F14: the app and signer clean up after themselves. Angle 7.
+2. Done (app version 3): F5, F10, F14, and F7's wording. Angle 7.
 3. F12 and angles 1, 2, 3: the tests the brief claimed, and the standard vectors.
 4. F8, F13 and angle 4: the contract fixes. A new factory address, so do them once, after the fuzzing.
 5. Angle 11. Fix AUDIT.md's claims. Second model pass (angle 9) with the device code.

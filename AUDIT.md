@@ -21,8 +21,8 @@ on SHA-256 (second-preimage resistance and friends). Cost: big signatures and a 
 | --- | --- | --- |
 | Owner contract | `wedgie-pq` `contracts/src/SlhSigner.sol` (162 lines) | `9572773` |
 | Factory | `wedgie-pq` `contracts/src/SlhSafeFactory.sol` (51 lines) | `9572773` |
-| Signer, C | `wedgie-pq` `mp/slh/slh.c` (548 lines), built to `pqsafe_slh.mpy` | `9572773` |
-| Wedgie app | `wedgie-pqsafe` `pqsafe.py`, `pqsafe_keccak.py` | `9c08d79` (version 2) |
+| Signer, C | `wedgie-pq` `mp/slh/slh.c`, built to `pqsafe_slh.mpy` | newest `master` |
+| Wedgie app | `wedgie-pqsafe` `pqsafe.py`, `pqsafe_keccak.py` | version 3 |
 | Web page | `wedgie-dev` `src/safe/pq.ts`, the PQ branches in `src/pages/safe.ts` | `c7a047f0` |
 | Browser verifier | `wedgie-dev` `src/pq/slh.ts` | `c7a047f0` |
 
@@ -61,7 +61,8 @@ bytes). The randomizer is deterministic: `R = HMAC-SHA-256(SK.prf, PK.seed || me
    says what it can take and who gets it, hold green 6 seconds. It warns; it never refuses. Red, or two
    minutes, says no. Not shown: the nonce, and gas fields that pay nothing.
 6. **Sign.** The app derives the key from the chip again, checks it matches the saved public key, signs
-   (about 8 seconds), and streams the signature out. The secret bytes are dropped after.
+   (about 8 seconds), and streams the signature out. Then it zeros the key, the signer's state and stack, and
+   all free memory.
 7. **Check.** The page checks the wedgie's hash equals its own, then verifies the signature in the browser.
 8. **Execute.** A browser wallet calls `Safe.execTransaction` with a contract signature:
    `owner (32) | offset 65 (32) | 0x00 | length (32) | signature`.

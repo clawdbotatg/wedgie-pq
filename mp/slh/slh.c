@@ -64,6 +64,14 @@ static void cpy(uint8_t *d, const uint8_t *s, size_t n) {
     }
 }
 
+// Zeros that the compiler may not drop (a plain loop before a return is "dead" to it).
+static void wipe(void *p, size_t n) {
+    volatile uint8_t *v = (volatile uint8_t *)p;
+    while (n--) {
+        *v++ = 0;
+    }
+}
+
 static void sha_init(sha_t *s) {
     for (int i = 0; i < 8; i++) {
         s->h[i] = IV[i];
@@ -116,11 +124,14 @@ typedef struct {
     uint32_t leaf;               // which leaf in it
     uint8_t hp, d, a, k;         // the set: tree height per layer, layers, FORS tree height, FORS trees
     uint8_t layer;               // next layer to sign
+    uint8_t fors;                // next FORS tree to make (k: all made). NONE: no signature started
     uint8_t sk_seed[N], pk_seed[N];
     uint8_t root[N];             // what the next layer signs
     uint8_t md[25];              // the message digest's FORS part
     sha_t roots;                 // the hash over the FORS roots, as they come
 } slh_t;
+
+#define NONE 255
 
 // An address (FIPS 205 ADRS), in the 22-byte compressed form the SHA2 sets hash.
 typedef struct {
@@ -169,6 +180,28 @@ static void thash(const slh_t *c, const adrs_t *a, const uint8_t *in, size_t inl
     }
 }
 
+// PRF: the same hash over SK.seed. Its block and state held the secret: wiped.
+static void prf(const slh_t *c, const adrs_t *a, uint8_t *out) {
+    uint8_t blk[64];
+    uint32_t h[8];
+    adrs_bytes(a, blk);
+    cpy(blk + 22, c->sk_seed, N);
+    blk[38] = 0x80;
+    for (int i = 39; i < 62; i++) {
+        blk[i] = 0;
+    }
+    blk[62] = (uint8_t)(((64 + 22 + N) * 8) >> 8); blk[63] = (uint8_t)((64 + 22 + N) * 8);
+    for (int i = 0; i < 8; i++) {
+        h[i] = c->seeded[i];
+    }
+    compress(h, blk);
+    for (int i = 0; i < N; i++) {
+        out[i] = (uint8_t)(h[i >> 2] >> (24 - 8 * (i & 3)));
+    }
+    wipe(blk, sizeof(blk));
+    wipe(h, sizeof(h));
+}
+
 // T_l: the same hash over many values, taken one at a time.
 static void tl_begin(const slh_t *c, const adrs_t *a, sha_t *s) {
     uint8_t ab[22];
@@ -201,7 +234,7 @@ static void digits(const uint8_t *m, uint8_t *dg) {
 static void wots_secret(const slh_t *c, const adrs_t *a, uint32_t i, uint8_t *out) {
     adrs_t sk = *a;
     sk.type = WOTS_PRF; sk.w2 = i; sk.w3 = 0;
-    thash(c, &sk, c->sk_seed, N, out);
+    prf(c, &sk, out);
 }
 
 // A leaf of an XMSS tree: the WOTS public key of key pair `kp`.
@@ -262,7 +295,7 @@ static void xmss_node(const slh_t *c, adrs_t *a, uint32_t i, uint32_t z, uint8_t
 static void fors_secret(const slh_t *c, const adrs_t *a, uint32_t idx, uint8_t *out) {
     adrs_t sk = *a;
     sk.type = FORS_PRF; sk.w2 = 0; sk.w3 = idx;
-    thash(c, &sk, c->sk_seed, N, out);
+    prf(c, &sk, out);
 }
 
 // Node i at height z across the FORS trees. a is a FORS_TREE address with its key pair set.
@@ -272,6 +305,7 @@ static void fors_node(const slh_t *c, adrs_t *a, uint32_t i, uint32_t z, uint8_t
         fors_secret(c, a, i, sk);
         a->w2 = 0; a->w3 = i;
         thash(c, a, sk, N, out);
+        wipe(sk, N);
         return;
     }
     uint8_t lr[2 * N];
@@ -308,6 +342,7 @@ static void set_up(slh_t *c, int set, const uint8_t *sk_seed, const uint8_t *pk_
     c->hp = SETS[set][0]; c->d = SETS[set][1]; c->a = SETS[set][2]; c->k = SETS[set][3];
     cpy(c->sk_seed, sk_seed, N);
     cpy(c->pk_seed, pk_seed, N);
+    c->fors = NONE; c->layer = NONE;
     for (int i = 0; i < 48; i++) {
         z[i] = 0;
     }
@@ -383,6 +418,10 @@ static void slh_begin(slh_t *c, int set, const uint8_t *sk_seed, const uint8_t *
     }
     c->leaf = leaf & ((1u << c->hp) - 1);
     c->layer = 0;
+    c->fors = 0;
+    wipe(pad, sizeof(pad));              // SK.prf was in it, and in the hash's block
+    wipe(inner, sizeof(inner));
+    wipe(&s, sizeof(s));
 }
 
 // FORS tree i (0..k-1, in order): its secret and path, (a + 1) x 16 bytes, into out. One tree at a time
@@ -414,6 +453,7 @@ static size_t slh_fors(slh_t *c, uint32_t i, uint8_t *out) {
     if (i == (uint32_t)c->k - 1) {
         sha_final(&c->roots, c->root, N);
     }
+    c->fors = (uint8_t)(i + 1);
     return (size_t)(c->a + 1) * N;
 }
 
@@ -436,6 +476,15 @@ static int slh_layer(slh_t *c, uint8_t *out) {
     c->tree_hi >>= c->hp;
     c->layer++;
     return c->d - c->layer;
+}
+
+// The signature is done (or given up): the state, and the stack below here that the steps used. The
+// chain values under a signed digit and the tree's inner nodes sat there; the deepest step uses well under 1 KB.
+static void slh_wipe(slh_t *c) {
+    uint8_t deep[1280];
+    wipe(deep, sizeof(deep));
+    wipe(c, sizeof(*c));
+    c->fors = NONE; c->layer = NONE;
 }
 
 #ifdef SLH_HOST
@@ -478,6 +527,12 @@ int main(int argc, char **argv) {
         hex(part, (WLEN + c.hp) * N);
     } while (left);
     printf("\n");
+    slh_wipe(&c);
+    for (size_t i = 0; i < sizeof(c); i++) {
+        if (((uint8_t *)&c)[i] && i != (size_t)((uint8_t *)&c.fors - (uint8_t *)&c) && i != (size_t)((uint8_t *)&c.layer - (uint8_t *)&c)) {
+            return 3;                   // the wipe left something
+        }
+    }
     return 0;
 }
 #else
@@ -519,8 +574,8 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(begin_obj, 8, 8, py_begin);
 static mp_obj_t py_fors(mp_obj_t st, mp_obj_t i, mp_obj_t out) {
     slh_t *c = STATE(st);
     uint32_t n = mp_obj_get_int(i);
-    if (n >= c->k) {
-        mp_raise_ValueError(MP_ERROR_TEXT("done"));
+    if (c->fors == NONE || n != c->fors || n >= c->k) {      // in order, once each
+        mp_raise_ValueError(MP_ERROR_TEXT("out of order"));
     }
     return mp_obj_new_int(slh_fors(c, n, buf(out, (size_t)(c->a + 1) * N, MP_BUFFER_WRITE)));
 }
@@ -529,12 +584,19 @@ static MP_DEFINE_CONST_FUN_OBJ_3(fors_obj, py_fors);
 // layer(state, out): the next layer into out. Returns how many layers are left.
 static mp_obj_t py_layer(mp_obj_t st, mp_obj_t out) {
     slh_t *c = STATE(st);
-    if (c->layer >= c->d) {
-        mp_raise_ValueError(MP_ERROR_TEXT("done"));
+    if (c->fors != c->k || c->layer >= c->d) {      // after every FORS tree, d times
+        mp_raise_ValueError(MP_ERROR_TEXT("out of order"));
     }
     return mp_obj_new_int(slh_layer(c, buf(out, (size_t)(WLEN + c->hp) * N, MP_BUFFER_WRITE)));
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(layer_obj, py_layer);
+
+// wipe(state): zero the state and the stack the steps used. Call it when a signature ends, however it ends.
+static mp_obj_t py_wipe(mp_obj_t st) {
+    slh_wipe(STATE(st));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(wipe_obj, py_wipe);
 
 mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *args) {
     MP_DYNRUNTIME_INIT_ENTRY
@@ -543,6 +605,7 @@ mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *a
     mp_store_global(MP_QSTR_begin, MP_OBJ_FROM_PTR(&begin_obj));
     mp_store_global(MP_QSTR_fors, MP_OBJ_FROM_PTR(&fors_obj));
     mp_store_global(MP_QSTR_layer, MP_OBJ_FROM_PTR(&layer_obj));
+    mp_store_global(MP_QSTR_wipe, MP_OBJ_FROM_PTR(&wipe_obj));
     MP_DYNRUNTIME_INIT_EXIT
 }
 #endif
