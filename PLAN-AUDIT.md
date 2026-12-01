@@ -7,7 +7,9 @@
 - Built and live: the owner contract, the factory (Ethereum, Base), the wedgie app (PQ Safe Signer), the page.
 - Works end to end on a virtual wedgie against an Ethereum fork.
 - One audit pass done: Claude Mythos 5.2, 2026-11-30, by reading only. It ran nothing.
-- Fixed so far: F1, F2, F3, F11 (app version 2, 2026-11-30); F5, F10, F14 (version 3, 2026-12-01). The rest is open.
+- Fixed so far: F1, F2, F3, F11 (app version 2, 2026-11-30); F5, F10, F14 (version 3, 2026-12-01); F12 (the tests, 2026-12-01). The rest is open.
+- NIST's vectors, fuzzing against OpenSSL and gas fuzzing are done: no bug in the contract, the C signer or the
+  browser verifier.
 
 ## What the first audit said
 
@@ -33,7 +35,7 @@ wedgie, both Keccak codes, the browser verifier, and the contract-signature pack
 | F9 | Low | `pq.ts` `ownerOf`, `safeOf` | The deposit address comes from an RPC answer. Nothing recomputes it. | Recompute both CREATE2 addresses in the page. Show the Safe address on the wedgie. Sign and `eth_call` a zero-value transaction before money goes in. | open |
 | F10 | Low | `slh.c` `py_fors`, `py_layer`, `slh_begin` | No stage guard. Calling them out of order can reuse a one-time key. The app calls them in order. | The state counts FORS trees and layers. A step out of order raises "out of order". `root()` alone leaves it unable to sign. | fixed, v3 |
 | F11 | Low | `pqsafe.py` field checks | `_num` takes floats and booleans. Unknown chains are signed as "chain N" with "ETH" in the title. Amounts under 1 gwei are not shown. The Safe address shows 14 of 40 digits. | Only ints and digit strings. An unknown chain is a warning page (hold 3 s) and says "coins", not ETH. The whole amount and both whole addresses are shown. | fixed, v2 |
-| F12 | Low | tests | The fork test passes silently with no fork. The low-gas test asserts less than AUDIT.md says. No wrong-length test. The replay check is a bare `expectRevert`. | `vm.skip`. Assert "never true" at many gas levels on every vector. A length test. Expect the exact revert. | open |
+| F12 | Low | tests | The fork test passes silently with no fork. The low-gas test asserts less than AUDIT.md says. No wrong-length test. The replay check is a bare `expectRevert`. | Done: the fork test skips loudly, `Gas.t.sol`, a wrong-length test, exact reverts (`GS024`). | fixed |
 | F13 | Low | `SlhSigner.verify` | `returndatasize()` is not checked after precompile calls. Still fails closed as far as the auditor could see. | `eq(returndatasize(), 32)` in each `ok`. Needs a new factory address. | open |
 | F14 | Info | keys | One seed must not be used for both parameter sets. The app only makes 128f. | Said in the code (`parts`). | fixed, v3 |
 | F15 | Info | the queue | A posted 1-of-1 signature can be run by whoever holds it while the nonce is current. | Say so on the page. A reject is a real transaction. | open |
@@ -73,13 +75,19 @@ Austin, 2026-11-30: the person can do what they want. The app warns. So, in app 
 
 One model reading the code once is not an audit. Each angle below finds what the others miss.
 
-1. **Standard test vectors.** Run NIST ACVP SLH-DSA vectors (128s, 128f, sigVer and sigGen) through the
-   contract, the C signer and the browser verifier. Today: six of our own vectors.
-2. **Differential fuzzing of the verifier.** Random keys and messages, signed by a reference (OpenSSL or
-   the `slh-dsa` crate). The contract must say yes. Then flip a bit, cut it, pad it, swap two parts: it
-   must say no. Thousands of runs in Foundry with `--ffi`.
-3. **Gas and failure fuzzing.** Call `verify` at every gas level from 0 to enough, on every vector. It must
-   never return true without enough gas. Also with the precompile replaced by an empty account.
+1. **Standard test vectors.** Done (`contracts/test/Acvp.t.sol`, `tools/acvp_*.py|mjs`). NIST ACVP, 128s and
+   128f: 42 sigVer cases each through the contract, all as NIST says; 52 sigGen signatures each accepted;
+   the C signer's 26 deterministic signatures each are byte-identical to NIST's; the browser verifier gets
+   all right. Limit: NIST's messages aren't 32-byte hashes, so the test answers the contract's first hash
+   call with the hash of NIST's message. Angle 2 covers that first call with real hashes.
+2. **Differential fuzzing of the verifier.** Done (`Fuzz.t.sol`, `forge test --ffi`). 40 random keys a set,
+   signed by OpenSSL and by our C signer (same bytes on all 80). The contract accepted all 240 good
+   signatures and refused about 45,000 changed ones: a bit flipped, cut, padded, parts swapped or zeroed,
+   wrong key, wrong message.
+3. **Gas and failure fuzzing.** Done (`Gas.t.sol`). A good signature never passes with less gas than the
+   honest cost (hundreds of levels a vector, every level near the edge). A bad one never passes at any gas.
+   A precompile that fails, is empty or returns junk: never a yes. Limit: Foundry can't put code at the
+   precompile's address, so "a different hash function" was not tried.
 4. **A second verifier.** Write the verify again in plain Solidity, no Yul, slow. Fuzz the two against each
    other. A bug has to be in both to hide.
 5. **The app on a virtual wedgie.** Done: `wedgie-dev/tools/pqchip.mjs`. It sends every bad transaction
@@ -103,7 +111,7 @@ One model reading the code once is not an audit. Each angle below finds what the
 
 1. Done (app version 2): F1, F2, F3, F11. The app warns and makes you hold. Angle 5 written with it.
 2. Done (app version 3): F5, F10, F14, and F7's wording. Angle 7.
-3. F12 and angles 1, 2, 3: the tests the brief claimed, and the standard vectors.
+3. Done: F12 and angles 1, 2, 3. No bug found.
 4. F8, F13 and angle 4: the contract fixes. A new factory address, so do them once, after the fuzzing.
 5. Angle 11. Fix AUDIT.md's claims. Second model pass (angle 9) with the device code.
 6. F6: double-compute. Measure the time first.

@@ -119,8 +119,8 @@ release could.
    signs after a 6 second hold.
 8. **Gas.** 2.75M per send. If gas limits or precompile prices change, sends could get stuck. The verify is
    `view` and has no state.
-9. **Testing.** Six test vectors, one tamper test per kind, a fork test. No fuzzing. No NIST ACVP vectors
-   run against the contract. The Yul was written by a model and read by nobody else.
+9. **Testing.** NIST's ACVP vectors, fuzzing against OpenSSL and gas fuzzing all pass (`contracts/README.md`).
+   The Yul was written by a model and read by one other model. No person has reviewed it.
 10. **Real hardware.** Run end to end on a virtual wedgie with a fake Trust M. Barely run on a real one.
 
 ## What we want checked
