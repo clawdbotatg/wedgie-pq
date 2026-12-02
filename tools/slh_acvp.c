@@ -1,4 +1,4 @@
-// The wedgie's signer (mp/slh/slh.c, not changed) with a message of any length, for NIST's vectors.
+// The wedgie's signer (mp/slh/slh.c, not changed: included as it is) with a message of any length, for NIST's vectors.
 // slh.c's own test main keeps the message in 4,096 bytes; NIST's go to 8,427.
 //   cc -O2 -o slh_acvp tools/slh_acvp.c
 //   slh_acvp <set 0|1> <sk_seed> <sk_prf> <pk_seed> < message.hex      prints the root, then the signature
@@ -30,13 +30,21 @@ int main(int argc, char **argv) {
     hex(root, N); printf("\n");
     slh_begin(&c, set, sk_seed, sk_prf, pk_seed, root, msg, msglen, part);
     hex(part, N);
-    for (uint32_t i = 0; i < c.k; i++) {
-        hex(part, slh_fors(&c, i, part));
+    uint32_t k = c.k, hp = c.hp;        // the last layer wipes the state
+    for (uint32_t i = 0; i < k; i++) {
+        size_t len = slh_fors(&c, i, part);
+        if (!len) {
+            return 4;                   // it found a fault (there is none here: that would be a bug)
+        }
+        hex(part, len);
     }
     int left;
     do {
         left = slh_layer(&c, part);
-        hex(part, (WLEN + c.hp) * N);
+        if (left < 0) {
+            return 4;
+        }
+        hex(part, (WLEN + hp) * N);
     } while (left);
     printf("\n");
     return 0;

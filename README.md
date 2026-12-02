@@ -67,11 +67,13 @@ The signature matched `ref/wots.py` exactly.
 ## SLH-DSA (the standard, one key for good)
 
 `mp/slh/slh.c`: SLH-DSA signing (NIST FIPS 205), the SHA2-128s and SHA2-128f sets, as a native module
-(5.3 KB). One key signs any number of times: no counter, no next key. Made in pieces of at most 704
+(7.3 KB). One key signs any number of times: no counter, no next key. Made in pieces of at most 704
 bytes, so it fits a wedgie's RAM. OpenSSL verifies its signatures.
 
 ```sh
 cc -O2 -DSLH_HOST -o /tmp/slhhost mp/slh/slh.c && python3 tools/check_slh.py /tmp/slhhost   # sign in C, verify with OpenSSL
+cc -O2 -DSLH_HOST -DSLH_FAULT -o /tmp/slhfault mp/slh/slh.c && python3 tools/fault_slh.py /tmp/slhfault   # flip bits while it signs: nothing wrong may come out
+python3 tools/acvp_c.py                                         # NIST's vectors: the same bytes
 node tools/chip_slh.mjs 128f                                   # on a virtual RP2040 (wedgie-dev beside this repo)
 uv run --with pyserial python3 tools/bench_slh.py 128f 128s    # on a real wedgie (press its green button)
 ```
@@ -84,6 +86,7 @@ same times to the millisecond.
 | Signature | 17,088 bytes | 7,856 bytes |
 | Make the key (once) | 0.35 s | 22.4 s |
 | Sign | 8.2 s | 170 s |
+| Sign, since 12-01 (it checks itself: every part twice) | about twice that: 19 s in PQ Safe Signer | not timed |
 
 Try it with a wedgie plugged in: [wedgie.dev/pq](https://wedgie.dev/pq).
 

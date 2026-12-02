@@ -118,6 +118,13 @@ static void sha_final(sha_t *s, uint8_t *out, size_t outlen) {
 
 // ---- SLH-DSA ----
 // One signature in progress. Lives in a buffer the caller owns.
+//
+// A fault (a glitch, a brown-out, a flipped bit) must never make a one-time key sign a wrong value: that
+// signature would still verify, and with one good signature through the same key it is two messages under a
+// one-time key, which is a forgery (reviews 11-30 F6, 12-01 N1). So everything a step trusts is kept twice
+// and compared when the step starts, every tree's root is worked out twice, from nothing, before the next
+// key signs it, and every one-time signature is checked against the second copy. A step that finds a
+// difference wipes the state and fails: the caller sends nothing of it. About twice the hashing.
 typedef struct {
     uint32_t seeded[8];          // SHA-256 after PK.seed and 48 zero bytes: where every tweaked hash starts
     uint32_t tree_hi, tree_lo;   // which tree, at the layer being signed
@@ -125,10 +132,14 @@ typedef struct {
     uint8_t hp, d, a, k;         // the set: tree height per layer, layers, FORS tree height, FORS trees
     uint8_t layer;               // next layer to sign
     uint8_t fors;                // next FORS tree to make (k: all made). NONE: no signature started
+    uint8_t set;                 // 0 = 128s, 1 = 128f: hp, d, a, k are checked against it
+    uint8_t layer2, fors2;       // the second copies
+    uint32_t t2_hi, t2_lo, leaf2;
     uint8_t sk_seed[N], pk_seed[N];
-    uint8_t root[N];             // what the next layer signs
-    uint8_t md[25];              // the message digest's FORS part
-    sha_t roots;                 // the hash over the FORS roots, as they come
+    uint8_t root[N], root2[N];   // what the next layer signs
+    uint8_t pk_root[N];          // the public key's root: the top tree must come out as this
+    uint8_t md[25], md2[25];     // the message digest's FORS part
+    sha_t roots, roots2;         // the hash over the FORS roots, as they come
 } slh_t;
 
 #define NONE 255
@@ -158,6 +169,15 @@ static void set_type(adrs_t *a, uint8_t type) {
     a->type = type; a->w1 = 0; a->w2 = 0; a->w3 = 0;
 }
 
+#ifdef SLH_FAULT
+// The fault test (tools/fault_slh.py): flip one bit of the fault_at'th hash this run makes.
+static unsigned long fault_n, fault_at;
+static unsigned fault_bit;
+#define FAULT(out) do { if (++fault_n == fault_at) (out)[(fault_bit >> 3) % N] ^= (uint8_t)(1u << (fault_bit & 7)); } while (0)
+#else
+#define FAULT(out)
+#endif
+
 // F, H and PRF: out = SHA-256(PK.seed || zeros || ADRS || in)[:16], in is 16 or 32 bytes. One block.
 static void thash(const slh_t *c, const adrs_t *a, const uint8_t *in, size_t inlen, uint8_t *out) {
     uint8_t blk[64];
@@ -178,6 +198,7 @@ static void thash(const slh_t *c, const adrs_t *a, const uint8_t *in, size_t inl
     for (int i = 0; i < N; i++) {
         out[i] = (uint8_t)(h[i >> 2] >> (24 - 8 * (i & 3)));
     }
+    FAULT(out);
 }
 
 // PRF: the same hash over SK.seed. Its block and state held the secret: wiped.
@@ -198,6 +219,7 @@ static void prf(const slh_t *c, const adrs_t *a, uint8_t *out) {
     for (int i = 0; i < N; i++) {
         out[i] = (uint8_t)(h[i >> 2] >> (24 - 8 * (i & 3)));
     }
+    FAULT(out);
     wipe(blk, sizeof(blk));
     wipe(h, sizeof(h));
 }
@@ -254,6 +276,7 @@ static void wots_pk(const slh_t *c, adrs_t *a, uint32_t kp, uint8_t *out) {
         sha_update(&s, x, N);
     }
     sha_final(&s, out, N);
+    wipe(x, N);
 }
 
 // The WOTS signature of `m` by key pair `kp`, into sig (35 x 16 bytes). Also the leaf it belongs to.
@@ -276,6 +299,37 @@ static void wots_sign(const slh_t *c, adrs_t *a, uint32_t kp, const uint8_t *m, 
         sha_update(&s, x, N);
     }
     sha_final(&s, leaf, N);
+    wipe(x, N);
+    wipe(dg, WLEN);
+}
+
+// The leaf a WOTS signature of `m` by key pair `kp` opens to: what a verifier works out.
+static void wots_open(const slh_t *c, const adrs_t *a0, uint32_t kp, const uint8_t *m, const uint8_t *sig, uint8_t *leaf) {
+    sha_t s;
+    uint8_t dg[WLEN], x[N];
+    adrs_t pk = *a0, a = *a0;
+    set_type(&pk, WOTS_PK);
+    pk.w1 = kp;
+    tl_begin(c, &pk, &s);
+    digits(m, dg);
+    set_type(&a, WOTS_HASH);
+    a.w1 = kp;
+    for (uint32_t i = 0; i < WLEN; i++) {
+        cpy(x, sig + i * N, N);
+        a.w2 = i;
+        chain(c, &a, x, dg[i], 15 - dg[i]);
+        sha_update(&s, x, N);
+    }
+    sha_final(&s, leaf, N);
+}
+
+// 1 when two hashes are the same. No early exit.
+static int same(const uint8_t *x, const uint8_t *y, size_t n) {
+    uint8_t d = 0;
+    for (size_t i = 0; i < n; i++) {
+        d |= x[i] ^ y[i];
+    }
+    return d == 0;
 }
 
 // Node i at height z of the XMSS tree at address a.
@@ -339,10 +393,11 @@ static const uint8_t SETS[2][4] = {
 static void set_up(slh_t *c, int set, const uint8_t *sk_seed, const uint8_t *pk_seed) {
     sha_t s;
     uint8_t z[48];
+    c->set = (uint8_t)set;
     c->hp = SETS[set][0]; c->d = SETS[set][1]; c->a = SETS[set][2]; c->k = SETS[set][3];
     cpy(c->sk_seed, sk_seed, N);
     cpy(c->pk_seed, pk_seed, N);
-    c->fors = NONE; c->layer = NONE;
+    c->fors = NONE; c->layer = NONE; c->fors2 = NONE; c->layer2 = NONE;
     for (int i = 0; i < 48; i++) {
         z[i] = 0;
     }
@@ -354,12 +409,38 @@ static void set_up(slh_t *c, int set, const uint8_t *sk_seed, const uint8_t *pk_
     }
 }
 
-// The public key's root: the top tree's root.
+// The stack below here, zeroed: the chain values under a signed digit, the FORS leaf secrets and the trees'
+// inner nodes sat there. Called at the depth the work ran at, as each step ends (review 12-01, N3). The
+// deepest step uses well under 1 KB.
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void scrub(void) {
+    uint8_t deep[1280];
+    wipe(deep, sizeof(deep));
+}
+
+// The signature is done (or given up, or a fault was found): the whole state.
+static void slh_wipe(slh_t *c) {
+    scrub();
+    wipe(c, sizeof(*c));
+    c->fors = NONE; c->layer = NONE; c->fors2 = NONE; c->layer2 = NONE;
+}
+
+// 1 while the state is what the last step left: both copies agree and the set's numbers are the set's.
+static int sound(const slh_t *c) {
+    return c->set < 2 && c->hp == SETS[c->set][0] && c->d == SETS[c->set][1] && c->a == SETS[c->set][2] && c->k == SETS[c->set][3]
+        && c->tree_hi == c->t2_hi && c->tree_lo == c->t2_lo && c->leaf == c->leaf2 && c->layer == c->layer2 && c->fors == c->fors2
+        && same(c->md, c->md2, sizeof(c->md));
+}
+
+// The public key's root: the top tree's root. Nothing of the secret stays in the state.
 static void slh_root(slh_t *c, int set, const uint8_t *sk_seed, const uint8_t *pk_seed, uint8_t *out) {
     adrs_t a = { 0 };
     set_up(c, set, sk_seed, pk_seed);
     a.layer = c->d - 1;
     xmss_node(c, &a, 0, c->hp, out);
+    slh_wipe(c);
 }
 
 // Start a signature of msg. Writes R (16 bytes) to out. Deterministic (no added randomness).
@@ -403,6 +484,8 @@ static void slh_begin(slh_t *c, int set, const uint8_t *sk_seed, const uint8_t *
     size_t mdlen = (c->k * c->a + 7) / 8;
     size_t tbits = (size_t)c->hp * (c->d - 1), tlen = (tbits + 7) / 8, llen = (c->hp + 7) / 8;
     cpy(c->md, dig, mdlen);
+    cpy(c->md2, dig, mdlen);
+    cpy(c->pk_root, pk_root, N);
     uint32_t hi = 0, lo = 0;
     for (size_t i = 0; i < tlen; i++) {
         hi = (hi << 8) | (lo >> 24);
@@ -412,23 +495,30 @@ static void slh_begin(slh_t *c, int set, const uint8_t *sk_seed, const uint8_t *
         hi &= (1u << (tbits - 32)) - 1;
     }
     c->tree_hi = hi; c->tree_lo = lo;
+    c->t2_hi = hi; c->t2_lo = lo;
     uint32_t leaf = 0;
     for (size_t i = 0; i < llen; i++) {
         leaf = (leaf << 8) | dig[mdlen + tlen + i];
     }
     c->leaf = leaf & ((1u << c->hp) - 1);
-    c->layer = 0;
-    c->fors = 0;
+    c->leaf2 = c->leaf;
+    c->layer = 0; c->layer2 = 0;
+    c->fors = 0; c->fors2 = 0;
     wipe(pad, sizeof(pad));              // SK.prf was in it, and in the hash's block
     wipe(inner, sizeof(inner));
     wipe(&s, sizeof(s));
+    scrub();
 }
 
 // FORS tree i (0..k-1, in order): its secret and path, (a + 1) x 16 bytes, into out. One tree at a time
-// so the caller's buffer stays small. After the last, what layer 0 signs is in c->root.
+// so the caller's buffer stays small. After the last, what layer 0 signs is in c->root. 0: a fault was found,
+// the state is wiped, nothing in out may be used.
 static size_t slh_fors(slh_t *c, uint32_t i, uint8_t *out) {
-    adrs_t a = { 0 };
-    uint8_t node[N];
+    adrs_t a = { 0 }, b = { 0 };
+    uint8_t node[N], chk[N];
+    if (!sound(c) || i != c->fors || i >= c->k) {
+        goto bad;
+    }
     a.tree_hi = c->tree_hi; a.tree_lo = c->tree_lo;
     set_type(&a, FORS_TREE);
     a.w1 = c->leaf;
@@ -437,10 +527,12 @@ static size_t slh_fors(slh_t *c, uint32_t i, uint8_t *out) {
         set_type(&pk, FORS_ROOTS);
         pk.w1 = c->leaf;
         tl_begin(c, &pk, &c->roots);
+        pk.tree_hi = c->t2_hi; pk.tree_lo = c->t2_lo; pk.w1 = c->leaf2;
+        tl_begin(c, &pk, &c->roots2);
     }
     uint32_t idx = 0;                       // bits i*a .. i*a + a - 1 of md, high bit first
-    for (uint32_t b = i * c->a; b < (i + 1) * c->a; b++) {
-        idx = (idx << 1) | ((c->md[b >> 3] >> (7 - (b & 7))) & 1);
+    for (uint32_t bit = i * c->a; bit < (i + 1) * c->a; bit++) {
+        idx = (idx << 1) | ((c->md[bit >> 3] >> (7 - (bit & 7))) & 1);
     }
     fors_secret(c, &a, (i << c->a) + idx, out);
     for (uint32_t j = 0; j < c->a; j++) {
@@ -449,42 +541,85 @@ static size_t slh_fors(slh_t *c, uint32_t i, uint8_t *out) {
     a.w2 = 0; a.w3 = (i << c->a) + idx;
     thash(c, &a, out, N, node);
     climb(c, &a, idx, c->a, out + N, node);
+    // the tree's root again, from nothing, at the second copy's address: what was just made opens to it
+    b.tree_hi = c->t2_hi; b.tree_lo = c->t2_lo;
+    set_type(&b, FORS_TREE);
+    b.w1 = c->leaf2;
+    fors_node(c, &b, i, c->a, chk);
+    if (!same(node, chk, N)) {
+        goto bad;
+    }
     sha_update(&c->roots, node, N);
+    sha_update(&c->roots2, chk, N);
     if (i == (uint32_t)c->k - 1) {
         sha_final(&c->roots, c->root, N);
+        sha_final(&c->roots2, c->root2, N);
     }
     c->fors = (uint8_t)(i + 1);
+    c->fors2 = (uint8_t)(c->fors2 + 1);
+    scrub();
     return (size_t)(c->a + 1) * N;
+bad:
+    slh_wipe(c);
+    return 0;
 }
 
-// One layer of the hypertree: (35 + hp) x 16 bytes into out. Returns how many layers are left.
+// One layer of the hypertree: (35 + hp) x 16 bytes into out. Returns how many layers are left; -1: a fault
+// was found, the state is wiped, nothing in out may be used.
 static int slh_layer(slh_t *c, uint8_t *out) {
-    adrs_t a = { 0 };
-    uint8_t node[N];
+    adrs_t a = { 0 }, b = { 0 };
+    uint8_t node[N], chk[N];
+    if (!sound(c) || !same(c->root, c->root2, N) || c->fors != c->k || c->layer >= c->d) {
+        goto bad;
+    }
     a.layer = c->layer; a.tree_hi = c->tree_hi; a.tree_lo = c->tree_lo;
+    b.layer = c->layer2; b.tree_hi = c->t2_hi; b.tree_lo = c->t2_lo;
     uint8_t *auth = out + WLEN * N;
     for (uint32_t j = 0; j < c->hp; j++) {
         xmss_node(c, &a, (c->leaf >> j) ^ 1, j, auth + j * N);
     }
     wots_sign(c, &a, c->leaf, c->root, out, node);
+    // the signature, read as a verifier reads it, against the second copy of what it signs
+    wots_open(c, &b, c->leaf2, c->root2, out, chk);
+    if (!same(node, chk, N)) {
+        goto bad;
+    }
     set_type(&a, TREE);
     a.w3 = c->leaf;
     climb(c, &a, c->leaf, c->hp, auth, node);
+    // this tree's root again, from nothing: the next key signs it only when both agree. The top tree's root
+    // is the public key's.
+    if (c->layer2 == c->d - 1) {
+        cpy(chk, c->pk_root, N);
+    } else {
+        xmss_node(c, &b, 0, c->hp, chk);
+    }
+    if (!same(node, chk, N)) {
+        goto bad;
+    }
     cpy(c->root, node, N);
+    cpy(c->root2, chk, N);
     c->leaf = c->tree_lo & ((1u << c->hp) - 1);
     c->tree_lo = (c->tree_lo >> c->hp) | (c->tree_hi << (32 - c->hp));
     c->tree_hi >>= c->hp;
     c->layer++;
-    return c->d - c->layer;
-}
-
-// The signature is done (or given up): the state, and the stack below here that the steps used. The
-// chain values under a signed digit and the tree's inner nodes sat there; the deepest step uses well under 1 KB.
-static void slh_wipe(slh_t *c) {
-    uint8_t deep[1280];
-    wipe(deep, sizeof(deep));
-    wipe(c, sizeof(*c));
-    c->fors = NONE; c->layer = NONE;
+    c->leaf2 = c->t2_lo & ((1u << c->hp) - 1);
+    c->t2_lo = (c->t2_lo >> c->hp) | (c->t2_hi << (32 - c->hp));
+    c->t2_hi >>= c->hp;
+    c->layer2++;
+    int left = c->d - c->layer;
+    if (!sound(c)) {
+        goto bad;
+    }
+    if (left == 0) {
+        slh_wipe(c);                    // the last layer: the secret is not needed any more (N5)
+    } else {
+        scrub();
+    }
+    return left;
+bad:
+    slh_wipe(c);
+    return -1;
 }
 
 #ifdef SLH_HOST
@@ -511,25 +646,61 @@ int main(int argc, char **argv) {
     }
     slh_t c;
     int set = atoi(argv[1]);
+    if (set != 0 && set != 1) {
+        return 2;
+    }
     uint8_t sk_seed[64], sk_prf[64], pk_seed[64], root[N], msg[4096], part[4096];
+    static uint8_t sig[50000];
+    size_t at = 0, len;
     unhex(argv[2], sk_seed); unhex(argv[3], sk_prf); unhex(argv[4], pk_seed);
     size_t msglen = unhex(argv[5], msg);
     slh_root(&c, set, sk_seed, pk_seed, root);
     hex(root, N); printf("\n");
-    slh_begin(&c, set, sk_seed, sk_prf, pk_seed, root, msg, msglen, part);
-    hex(part, N);
-    for (uint32_t i = 0; i < c.k; i++) {
-        hex(part, slh_fors(&c, i, part));
+#ifdef SLH_FAULT
+    // SLH_FAULT_AT=n SLH_FAULT_BIT=b: flip bit b of the n'th hash from here on.
+    // SLH_FLIP=step:offset:bit: flip a bit of the state itself before step `step` (0: the first FORS tree).
+    fault_n = 0;
+    fault_at = getenv("SLH_FAULT_AT") ? strtoul(getenv("SLH_FAULT_AT"), 0, 10) : 0;
+    fault_bit = getenv("SLH_FAULT_BIT") ? (unsigned)atoi(getenv("SLH_FAULT_BIT")) : 0;
+    int fstep = -1; unsigned foff = 0, fbit = 0;
+    if (getenv("SLH_FLIP")) {
+        sscanf(getenv("SLH_FLIP"), "%d:%u:%u", &fstep, &foff, &fbit);
+    }
+    int step = 0;
+#define FLIP() do { if (step++ == fstep) ((uint8_t *)&c)[foff % sizeof(c)] ^= (uint8_t)(1u << (fbit & 7)); } while (0)
+#else
+#define FLIP()
+#endif
+    // Nothing is printed until the whole signature is made: a fault found on the way prints none of it.
+    slh_begin(&c, set, sk_seed, sk_prf, pk_seed, root, msg, msglen, sig);
+    at = N;
+    uint32_t k = c.k, hp = c.hp;
+    for (uint32_t i = 0; i < k; i++) {
+        FLIP();
+        len = slh_fors(&c, i, part);
+        if (!len) {
+            return 4;                   // a fault was found
+        }
+        cpy(sig + at, part, len); at += len;
     }
     int left;
     do {
+        FLIP();
         left = slh_layer(&c, part);
-        hex(part, (WLEN + c.hp) * N);
+        if (left < 0) {
+            return 4;
+        }
+        cpy(sig + at, part, (WLEN + hp) * N); at += (WLEN + hp) * N;
     } while (left);
+    hex(sig, at);
     printf("\n");
-    slh_wipe(&c);
-    for (size_t i = 0; i < sizeof(c); i++) {
-        if (((uint8_t *)&c)[i] && i != (size_t)((uint8_t *)&c.fors - (uint8_t *)&c) && i != (size_t)((uint8_t *)&c.layer - (uint8_t *)&c)) {
+#ifdef SLH_FAULT
+    fprintf(stderr, "%lu\n", fault_n);      // how many hashes it took
+#endif
+    for (size_t i = 0; i < sizeof(c); i++) {    // the last layer wiped the state
+        size_t o = i;
+        if (((uint8_t *)&c)[i] && o != (size_t)((uint8_t *)&c.fors - (uint8_t *)&c) && o != (size_t)((uint8_t *)&c.layer - (uint8_t *)&c)
+            && o != (size_t)((uint8_t *)&c.fors2 - (uint8_t *)&c) && o != (size_t)((uint8_t *)&c.layer2 - (uint8_t *)&c)) {
             return 3;                   // the wipe left something
         }
     }
@@ -553,8 +724,15 @@ static mp_obj_t py_size(void) {
 static MP_DEFINE_CONST_FUN_OBJ_0(size_obj, py_size);
 
 // root(state, set, sk_seed, pk_seed, out16): the public key's root. set: 0 = 128s, 1 = 128f.
+static int which(mp_obj_t o) {
+    mp_int_t set = mp_obj_get_int(o);
+    if (set != 0 && set != 1) {         // never a set read from the low bit of some other number
+        mp_raise_ValueError(MP_ERROR_TEXT("set"));
+    }
+    return (int)set;
+}
 static mp_obj_t py_root(size_t n, const mp_obj_t *a) {
-    slh_root(STATE(a[0]), mp_obj_get_int(a[1]) & 1, buf(a[2], N, MP_BUFFER_READ), buf(a[3], N, MP_BUFFER_READ),
+    slh_root(STATE(a[0]), which(a[1]), buf(a[2], N, MP_BUFFER_READ), buf(a[3], N, MP_BUFFER_READ),
         buf(a[4], N, MP_BUFFER_WRITE));
     return mp_const_none;
 }
@@ -564,11 +742,29 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(root_obj, 5, 5, py_root);
 static mp_obj_t py_begin(size_t n, const mp_obj_t *a) {
     mp_buffer_info_t m;
     mp_get_buffer_raise(a[6], &m, MP_BUFFER_READ);
-    slh_begin(STATE(a[0]), mp_obj_get_int(a[1]) & 1, buf(a[2], N, MP_BUFFER_READ), buf(a[3], N, MP_BUFFER_READ),
+    slh_begin(STATE(a[0]), which(a[1]), buf(a[2], N, MP_BUFFER_READ), buf(a[3], N, MP_BUFFER_READ),
         buf(a[4], N, MP_BUFFER_READ), buf(a[5], N, MP_BUFFER_READ), m.buf, m.len, buf(a[7], N, MP_BUFFER_WRITE));
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(begin_obj, 8, 8, py_begin);
+
+// begin_hash(state, sk_seed, sk_prf, pk_seed, pk_root, hash32, out16): start the one kind of signature the
+// Safe's owner contract takes: set 128f, over 00 00 || a 32-byte hash (FIPS 205's pure form, empty context).
+// What PQ Safe Signer calls: the prefix and the length are not left to Python (review 12-01, N4).
+static mp_obj_t py_begin_hash(size_t n, const mp_obj_t *a) {
+    mp_buffer_info_t m;
+    uint8_t msg[34];
+    mp_get_buffer_raise(a[5], &m, MP_BUFFER_READ);
+    if (m.len != 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("not a 32-byte hash"));
+    }
+    msg[0] = 0; msg[1] = 0;
+    cpy(msg + 2, m.buf, 32);
+    slh_begin(STATE(a[0]), 1, buf(a[1], N, MP_BUFFER_READ), buf(a[2], N, MP_BUFFER_READ),
+        buf(a[3], N, MP_BUFFER_READ), buf(a[4], N, MP_BUFFER_READ), msg, 34, buf(a[6], N, MP_BUFFER_WRITE));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(begin_hash_obj, 7, 7, py_begin_hash);
 
 // fors(state, i, out): FORS tree i (0..k-1, in order) into out. Returns its length, (a + 1) x 16.
 static mp_obj_t py_fors(mp_obj_t st, mp_obj_t i, mp_obj_t out) {
@@ -577,7 +773,11 @@ static mp_obj_t py_fors(mp_obj_t st, mp_obj_t i, mp_obj_t out) {
     if (c->fors == NONE || n != c->fors || n >= c->k) {      // in order, once each
         mp_raise_ValueError(MP_ERROR_TEXT("out of order"));
     }
-    return mp_obj_new_int(slh_fors(c, n, buf(out, (size_t)(c->a + 1) * N, MP_BUFFER_WRITE)));
+    size_t len = slh_fors(c, n, buf(out, (size_t)(c->a + 1) * N, MP_BUFFER_WRITE));
+    if (!len) {                         // the state is wiped: this signature is over, nothing of it may be sent
+        mp_raise_ValueError(MP_ERROR_TEXT("fault"));
+    }
+    return mp_obj_new_int(len);
 }
 static MP_DEFINE_CONST_FUN_OBJ_3(fors_obj, py_fors);
 
@@ -587,7 +787,11 @@ static mp_obj_t py_layer(mp_obj_t st, mp_obj_t out) {
     if (c->fors != c->k || c->layer >= c->d) {      // after every FORS tree, d times
         mp_raise_ValueError(MP_ERROR_TEXT("out of order"));
     }
-    return mp_obj_new_int(slh_layer(c, buf(out, (size_t)(WLEN + c->hp) * N, MP_BUFFER_WRITE)));
+    int left = slh_layer(c, buf(out, (size_t)(WLEN + c->hp) * N, MP_BUFFER_WRITE));
+    if (left < 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("fault"));
+    }
+    return mp_obj_new_int(left);
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(layer_obj, py_layer);
 
@@ -603,6 +807,7 @@ mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *a
     mp_store_global(MP_QSTR_size, MP_OBJ_FROM_PTR(&size_obj));
     mp_store_global(MP_QSTR_root, MP_OBJ_FROM_PTR(&root_obj));
     mp_store_global(MP_QSTR_begin, MP_OBJ_FROM_PTR(&begin_obj));
+    mp_store_global(MP_QSTR_begin_hash, MP_OBJ_FROM_PTR(&begin_hash_obj));
     mp_store_global(MP_QSTR_fors, MP_OBJ_FROM_PTR(&fors_obj));
     mp_store_global(MP_QSTR_layer, MP_OBJ_FROM_PTR(&layer_obj));
     mp_store_global(MP_QSTR_wipe, MP_OBJ_FROM_PTR(&wipe_obj));
