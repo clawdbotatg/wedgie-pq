@@ -47,7 +47,7 @@ No way found for a host to get a signature over bytes other than the ones the pa
 
 | # | Severity | What | Status |
 | --- | --- | --- | --- |
-| N1 | Medium | F6 again, and worse than written above: a faulted signature still verifies, so nothing after the wedgie can catch it. The check must sit before the next one-time signature, with a second copy of the state. About twice the signing time. | fixed in `slh.c` (app 6): every tree root twice, every one-time signature re-read, the state kept twice. `tools/fault_slh.py`: 3,000 flipped bits, none let a different signature out. Signing is 19 s (was 11) |
+| N1 | Medium | F6 again, and worse than written above: a faulted signature still verifies, so nothing after the wedgie can catch it. The check must sit before the next one-time signature, with a second copy of the state. About twice the signing time. | fixed in `slh.c` (app 6): every tree root twice, every one-time signature re-read, the state kept twice. `tools/fault_slh.py`: 6,000 flipped bits, nothing wrong left it. Signing is 19 s (was 11) |
 | N2 | Low/medium | The addresses also depend on the factory's address and `SlhSigner`'s exact bytecode. | fixed: compiler pinned, no metadata, hash pinned in a test, deterministic deployer |
 | N3 | Low | The stack wipe can miss the deepest frames, and runs only at the end. | fixed: the stack is wiped at the depth of the work, as each step ends |
 | N4 | Low | The C module signs any bytes and reads set 2 as 0. | fixed: the app calls `begin_hash` (128f, 00 00 and a 32-byte hash, set in C); a set that isn't 0 or 1 is an error |
@@ -66,6 +66,27 @@ No way found for a host to get a signature over bytes other than the ones the pa
 | B4 | Low | A bundle the wedgie won't take stopped the signing. | fixed |
 | A5, A6 | Low, to verify | The descriptor path runs before the built-in reader; USB while a question is up. | checked: `ui.wait` and `ui.progress` handle no USB; the descriptor reader raises its own red marks and a Safe's own call is proven under its own entry |
 | B5 | Low, to verify | The `rig` install flag. | checked: localhost only, and it still needs the real press |
+
+### The third review (12-02: only what changed after the second)
+
+"The WOTS protection holds. I found no single fault that makes a one-time key sign a wrong root, or lets out a
+lower chain value, with the step succeeding." No way found for a host to lock the wrong thing or lose a key.
+
+| # | Severity | What | Status |
+| --- | --- | --- | --- |
+| C1 | Medium (low in practice) | The FORS step could send a second FORS secret of the same key pair after one flipped index, and say all was well. | fixed: the part is read back as a verifier reads it, from the second copies alone |
+| C2 | Low | The message digest was worked out once and copied to both copies. | fixed: worked out twice |
+| C3 | Low | A fault could make a step write past the caller's buffer. | fixed: the steps take the buffer's size; the app's is 704 bytes |
+| C4 | Low | After a fault the buffer kept what was made. | fixed: zeroed by the step, and by the app when signing ends |
+| C5 | test | The fault test didn't check the parts that had left, the plain hashes, or a flip in the middle of a step. | fixed: `tools/fault_slh.py` does all three. Still not covered: a flipped local variable, a skipped instruction, two faults at once |
+| - | found by the new test | A flipped bit in the hash's start or the secret made every later part come from other keys, found only at the top. No real key signed anything. | the state keeps second copies of both: found at the next step |
+| P1 | Medium | "Locked" was read from the lifecycle alone. A slot at 07 with an open change rule would have been called locked. | fixed: lifecycle 07 and a closing change rule and read never and derive always and no outside update rule |
+| P2 | Medium | The derive rule wasn't checked before the lock: one that closes at 07 would have locked a dead key for good. | fixed: checked (and opened) before the lock; the key is derived again after |
+| P3 | Low/medium | A slot with an update rule from outside (D8) could be reset after the lock. | fixed: never locked, never called locked |
+| P4 | Low | `on_lock` answered "locked" before checking the key; `on_make` kept a key that derived two ways. | fixed. Left as it was: the secret is written before read-never is set (a cut between leaves random bytes that are never used as a key) |
+| A1/A2 | Low | Warning pages had no chain or nonce; a long one was cut short. | fixed: on every page; too long is an error, never a cut |
+| T1 | Medium | The first factory's addresses still came from a chain's answer. | fixed: worked out in the page from that factory's own code |
+| T2 | Low/medium | Nothing checked the page's address math. | `tools/test_pqaddr.mjs` (in wedgie-dev's release gate): both factories' real answers for one key |
 
 ### What AUDIT.md says too strongly
 

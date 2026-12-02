@@ -32,7 +32,7 @@ int main(int argc, char **argv) {
     hex(part, N);
     uint32_t k = c.k, hp = c.hp;        // the last layer wipes the state
     for (uint32_t i = 0; i < k; i++) {
-        size_t len = slh_fors(&c, i, part);
+        size_t len = slh_fors(&c, i, part, sizeof(part));
         if (!len) {
             return 4;                   // it found a fault (there is none here: that would be a bug)
         }
@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
     }
     int left;
     do {
-        left = slh_layer(&c, part);
+        left = slh_layer(&c, part, sizeof(part));
         if (left < 0) {
             return 4;
         }

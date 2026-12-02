@@ -14,6 +14,21 @@
 #define N 16            // bytes in a hash
 #define WLEN 35         // WOTS chains: 32 message digits + 3 checksum digits (w = 16)
 
+#ifdef SLH_FAULT
+// The fault test (tools/fault_slh.py): flip one bit of the fault_at'th hash this run makes.
+static unsigned long fault_n, fault_at, flip_at;
+static unsigned fault_bit, flip_off, flip_bit;
+static uint8_t *fault_state;
+static size_t fault_state_len;
+#define FAULT(out) do { \
+    ++fault_n; \
+    if (fault_n == fault_at) (out)[(fault_bit >> 3) % N] ^= (uint8_t)(1u << (fault_bit & 7)); \
+    if (fault_n == flip_at && fault_state) fault_state[flip_off % fault_state_len] ^= (uint8_t)(1u << (flip_bit & 7)); \
+} while (0)
+#else
+#define FAULT(out)
+#endif
+
 // ---- SHA-256 ----
 static const uint32_t K[64] = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -114,6 +129,9 @@ static void sha_final(sha_t *s, uint8_t *out, size_t outlen) {
     for (size_t i = 0; i < outlen; i++) {
         out[i] = (uint8_t)(s->h[i >> 2] >> (24 - 8 * (i & 3)));
     }
+    if (outlen >= N) {
+        FAULT(out);
+    }
 }
 
 // ---- SLH-DSA ----
@@ -136,6 +154,8 @@ typedef struct {
     uint8_t layer2, fors2;       // the second copies
     uint32_t t2_hi, t2_lo, leaf2;
     uint8_t sk_seed[N], pk_seed[N];
+    uint32_t seeded2[8];         // second copies of the hash's start and the secret: a flipped bit in either
+    uint8_t sk_seed2[N];         // would make every later part come from other keys, found only at the top
     uint8_t root[N], root2[N];   // what the next layer signs
     uint8_t pk_root[N];          // the public key's root: the top tree must come out as this
     uint8_t md[25], md2[25];     // the message digest's FORS part
@@ -169,14 +189,6 @@ static void set_type(adrs_t *a, uint8_t type) {
     a->type = type; a->w1 = 0; a->w2 = 0; a->w3 = 0;
 }
 
-#ifdef SLH_FAULT
-// The fault test (tools/fault_slh.py): flip one bit of the fault_at'th hash this run makes.
-static unsigned long fault_n, fault_at;
-static unsigned fault_bit;
-#define FAULT(out) do { if (++fault_n == fault_at) (out)[(fault_bit >> 3) % N] ^= (uint8_t)(1u << (fault_bit & 7)); } while (0)
-#else
-#define FAULT(out)
-#endif
 
 // F, H and PRF: out = SHA-256(PK.seed || zeros || ADRS || in)[:16], in is 16 or 32 bytes. One block.
 static void thash(const slh_t *c, const adrs_t *a, const uint8_t *in, size_t inlen, uint8_t *out) {
@@ -406,7 +418,9 @@ static void set_up(slh_t *c, int set, const uint8_t *sk_seed, const uint8_t *pk_
     sha_update(&s, z, 48);
     for (int i = 0; i < 8; i++) {
         c->seeded[i] = s.h[i];
+        c->seeded2[i] = s.h[i];
     }
+    cpy(c->sk_seed2, sk_seed, N);
 }
 
 // The stack below here, zeroed: the chain values under a signed digit, the FORS leaf secrets and the trees'
@@ -431,7 +445,8 @@ static void slh_wipe(slh_t *c) {
 static int sound(const slh_t *c) {
     return c->set < 2 && c->hp == SETS[c->set][0] && c->d == SETS[c->set][1] && c->a == SETS[c->set][2] && c->k == SETS[c->set][3]
         && c->tree_hi == c->t2_hi && c->tree_lo == c->t2_lo && c->leaf == c->leaf2 && c->layer == c->layer2 && c->fors == c->fors2
-        && same(c->md, c->md2, sizeof(c->md));
+        && same(c->md, c->md2, sizeof(c->md)) && same(c->sk_seed, c->sk_seed2, N)
+        && same((const uint8_t *)c->seeded, (const uint8_t *)c->seeded2, sizeof(c->seeded));
 }
 
 // The public key's root: the top tree's root. Nothing of the secret stays in the state.
@@ -465,43 +480,48 @@ static void slh_begin(slh_t *c, int set, const uint8_t *sk_seed, const uint8_t *
     sha_update(&s, pad, 64);
     sha_update(&s, inner, 32);
     sha_final(&s, out, N);
-    // digest = MGF1-SHA-256(R || PK.seed || SHA-256(R || PK.seed || PK.root || msg))
-    sha_init(&s);
-    sha_update(&s, out, N);
-    sha_update(&s, pk_seed, N);
-    sha_update(&s, pk_root, N);
-    sha_update(&s, msg, msglen);
-    sha_final(&s, inner, 32);
-    for (int b = 0; b < 2; b++) {
-        ctr[3] = (uint8_t)b;
+    // digest = MGF1-SHA-256(R || PK.seed || SHA-256(R || PK.seed || PK.root || msg)). Worked out twice: once
+    // for each copy of what the steps trust (a flipped bit in one digest must not give both copies the same
+    // wrong FORS index: review 12-02, C2)
+    size_t mdlen = (c->k * c->a + 7) / 8;
+    size_t tbits = (size_t)c->hp * (c->d - 1), tlen = (tbits + 7) / 8, llen = (c->hp + 7) / 8;
+    for (int copy = 0; copy < 2; copy++) {
         sha_init(&s);
         sha_update(&s, out, N);
         sha_update(&s, pk_seed, N);
-        sha_update(&s, inner, 32);
-        sha_update(&s, ctr, 4);
-        sha_final(&s, dig + 32 * b, 32);
+        sha_update(&s, pk_root, N);
+        sha_update(&s, msg, msglen);
+        sha_final(&s, inner, 32);
+        for (int b = 0; b < 2; b++) {
+            ctr[3] = (uint8_t)b;
+            sha_init(&s);
+            sha_update(&s, out, N);
+            sha_update(&s, pk_seed, N);
+            sha_update(&s, inner, 32);
+            sha_update(&s, ctr, 4);
+            sha_final(&s, dig + 32 * b, 32);
+        }
+        uint32_t hi = 0, lo = 0, leaf = 0;
+        for (size_t i = 0; i < tlen; i++) {
+            hi = (hi << 8) | (lo >> 24);
+            lo = (lo << 8) | dig[mdlen + i];
+        }
+        if (tbits < 64) {      // keep the low tbits bits (tbits is 54 or 63)
+            hi &= (1u << (tbits - 32)) - 1;
+        }
+        for (size_t i = 0; i < llen; i++) {
+            leaf = (leaf << 8) | dig[mdlen + tlen + i];
+        }
+        leaf &= (1u << c->hp) - 1;
+        if (copy == 0) {
+            cpy(c->md, dig, mdlen);
+            c->tree_hi = hi; c->tree_lo = lo; c->leaf = leaf;
+        } else {
+            cpy(c->md2, dig, mdlen);
+            c->t2_hi = hi; c->t2_lo = lo; c->leaf2 = leaf;
+        }
     }
-    size_t mdlen = (c->k * c->a + 7) / 8;
-    size_t tbits = (size_t)c->hp * (c->d - 1), tlen = (tbits + 7) / 8, llen = (c->hp + 7) / 8;
-    cpy(c->md, dig, mdlen);
-    cpy(c->md2, dig, mdlen);
     cpy(c->pk_root, pk_root, N);
-    uint32_t hi = 0, lo = 0;
-    for (size_t i = 0; i < tlen; i++) {
-        hi = (hi << 8) | (lo >> 24);
-        lo = (lo << 8) | dig[mdlen + i];
-    }
-    if (tbits < 64) {      // keep the low tbits bits (tbits is 54 or 63)
-        hi &= (1u << (tbits - 32)) - 1;
-    }
-    c->tree_hi = hi; c->tree_lo = lo;
-    c->t2_hi = hi; c->t2_lo = lo;
-    uint32_t leaf = 0;
-    for (size_t i = 0; i < llen; i++) {
-        leaf = (leaf << 8) | dig[mdlen + tlen + i];
-    }
-    c->leaf = leaf & ((1u << c->hp) - 1);
-    c->leaf2 = c->leaf;
     c->layer = 0; c->layer2 = 0;
     c->fors = 0; c->fors2 = 0;
     wipe(pad, sizeof(pad));              // SK.prf was in it, and in the hash's block
@@ -510,15 +530,19 @@ static void slh_begin(slh_t *c, int set, const uint8_t *sk_seed, const uint8_t *
     scrub();
 }
 
-// FORS tree i (0..k-1, in order): its secret and path, (a + 1) x 16 bytes, into out. One tree at a time
-// so the caller's buffer stays small. After the last, what layer 0 signs is in c->root. 0: a fault was found,
-// the state is wiped, nothing in out may be used.
-static size_t slh_fors(slh_t *c, uint32_t i, uint8_t *out) {
+// FORS tree i (0..k-1, in order): its secret and path, (a + 1) x 16 bytes, into out (room bytes). One tree
+// at a time so the caller's buffer stays small. After the last, what layer 0 signs is in c->root. 0: a fault
+// was found, the state is wiped and out is zeroed.
+// What is in out is then read back the way a verifier reads it, from the second copies alone (which tree,
+// which leaf, which key pair), and must open to the tree's root worked out again from nothing: a flipped
+// index that picks another secret of this key pair does not open (review 12-02, C1).
+static size_t slh_fors(slh_t *c, uint32_t i, uint8_t *out, size_t room) {
     adrs_t a = { 0 }, b = { 0 };
     uint8_t node[N], chk[N];
-    if (!sound(c) || i != c->fors || i >= c->k) {
+    if (!sound(c) || i != c->fors || i >= c->k || room < (size_t)(SETS[c->set][2] + 1) * N) {
         goto bad;
     }
+    const uint32_t ht = SETS[c->set][2];        // the trees' height, read once: what the size check used
     a.tree_hi = c->tree_hi; a.tree_lo = c->tree_lo;
     set_type(&a, FORS_TREE);
     a.w1 = c->leaf;
@@ -531,22 +555,26 @@ static size_t slh_fors(slh_t *c, uint32_t i, uint8_t *out) {
         tl_begin(c, &pk, &c->roots2);
     }
     uint32_t idx = 0;                       // bits i*a .. i*a + a - 1 of md, high bit first
-    for (uint32_t bit = i * c->a; bit < (i + 1) * c->a; bit++) {
+    for (uint32_t bit = i * ht; bit < (i + 1) * ht; bit++) {
         idx = (idx << 1) | ((c->md[bit >> 3] >> (7 - (bit & 7))) & 1);
     }
-    fors_secret(c, &a, (i << c->a) + idx, out);
-    for (uint32_t j = 0; j < c->a; j++) {
-        fors_node(c, &a, (i << (c->a - j)) + ((idx >> j) ^ 1), j, out + (j + 1) * N);
+    fors_secret(c, &a, (i << ht) + idx, out);
+    for (uint32_t j = 0; j < ht; j++) {
+        fors_node(c, &a, (i << (ht - j)) + ((idx >> j) ^ 1), j, out + (j + 1) * N);
     }
-    a.w2 = 0; a.w3 = (i << c->a) + idx;
-    thash(c, &a, out, N, node);
-    climb(c, &a, idx, c->a, out + N, node);
-    // the tree's root again, from nothing, at the second copy's address: what was just made opens to it
+    // read back, second copies only
+    uint32_t i2 = c->fors2, idx2 = 0;
+    for (uint32_t bit = i2 * ht; bit < (i2 + 1) * ht; bit++) {
+        idx2 = (idx2 << 1) | ((c->md2[bit >> 3] >> (7 - (bit & 7))) & 1);
+    }
     b.tree_hi = c->t2_hi; b.tree_lo = c->t2_lo;
     set_type(&b, FORS_TREE);
     b.w1 = c->leaf2;
-    fors_node(c, &b, i, c->a, chk);
-    if (!same(node, chk, N)) {
+    b.w3 = (i2 << ht) + idx2;
+    thash(c, &b, out, N, node);
+    climb(c, &b, idx2, ht, out + N, node);
+    fors_node(c, &b, i2, ht, chk);              // the tree's root, from nothing
+    if (!same(node, chk, N) || !sound(c)) {
         goto bad;
     }
     sha_update(&c->roots, node, N);
@@ -558,24 +586,27 @@ static size_t slh_fors(slh_t *c, uint32_t i, uint8_t *out) {
     c->fors = (uint8_t)(i + 1);
     c->fors2 = (uint8_t)(c->fors2 + 1);
     scrub();
-    return (size_t)(c->a + 1) * N;
+    return (size_t)(ht + 1) * N;
 bad:
+    wipe(out, room);
     slh_wipe(c);
     return 0;
 }
 
-// One layer of the hypertree: (35 + hp) x 16 bytes into out. Returns how many layers are left; -1: a fault
-// was found, the state is wiped, nothing in out may be used.
-static int slh_layer(slh_t *c, uint8_t *out) {
+// One layer of the hypertree: (35 + hp) x 16 bytes into out (room bytes). Returns how many layers are left;
+// -1: a fault was found, the state is wiped and out is zeroed.
+static int slh_layer(slh_t *c, uint8_t *out, size_t room) {
     adrs_t a = { 0 }, b = { 0 };
     uint8_t node[N], chk[N];
-    if (!sound(c) || !same(c->root, c->root2, N) || c->fors != c->k || c->layer >= c->d) {
+    if (!sound(c) || !same(c->root, c->root2, N) || c->fors != c->k || c->layer >= c->d
+        || room < (size_t)(WLEN + SETS[c->set][0]) * N) {
         goto bad;
     }
+    const uint32_t hp = SETS[c->set][0];        // the trees' height, read once: what the size check used
     a.layer = c->layer; a.tree_hi = c->tree_hi; a.tree_lo = c->tree_lo;
     b.layer = c->layer2; b.tree_hi = c->t2_hi; b.tree_lo = c->t2_lo;
     uint8_t *auth = out + WLEN * N;
-    for (uint32_t j = 0; j < c->hp; j++) {
+    for (uint32_t j = 0; j < hp; j++) {
         xmss_node(c, &a, (c->leaf >> j) ^ 1, j, auth + j * N);
     }
     wots_sign(c, &a, c->leaf, c->root, out, node);
@@ -586,13 +617,13 @@ static int slh_layer(slh_t *c, uint8_t *out) {
     }
     set_type(&a, TREE);
     a.w3 = c->leaf;
-    climb(c, &a, c->leaf, c->hp, auth, node);
+    climb(c, &a, c->leaf, hp, auth, node);
     // this tree's root again, from nothing: the next key signs it only when both agree. The top tree's root
     // is the public key's.
     if (c->layer2 == c->d - 1) {
         cpy(chk, c->pk_root, N);
     } else {
-        xmss_node(c, &b, 0, c->hp, chk);
+        xmss_node(c, &b, 0, hp, chk);
     }
     if (!same(node, chk, N)) {
         goto bad;
@@ -618,6 +649,7 @@ static int slh_layer(slh_t *c, uint8_t *out) {
     }
     return left;
 bad:
+    wipe(out, room);
     slh_wipe(c);
     return -1;
 }
@@ -666,6 +698,11 @@ int main(int argc, char **argv) {
     if (getenv("SLH_FLIP")) {
         sscanf(getenv("SLH_FLIP"), "%d:%u:%u", &fstep, &foff, &fbit);
     }
+    // SLH_FLIPH=n:offset:bit: flip a bit of the state as the n'th hash ends (in the middle of a step).
+    fault_state = (uint8_t *)&c; fault_state_len = sizeof(c);
+    if (getenv("SLH_FLIPH")) {
+        sscanf(getenv("SLH_FLIPH"), "%lu:%u:%u", &flip_at, &flip_off, &flip_bit);
+    }
     int step = 0;
 #define FLIP() do { if (step++ == fstep) ((uint8_t *)&c)[foff % sizeof(c)] ^= (uint8_t)(1u << (fbit & 7)); } while (0)
 #else
@@ -677,18 +714,18 @@ int main(int argc, char **argv) {
     uint32_t k = c.k, hp = c.hp;
     for (uint32_t i = 0; i < k; i++) {
         FLIP();
-        len = slh_fors(&c, i, part);
+        len = slh_fors(&c, i, part, sizeof(part));
         if (!len) {
-            return 4;                   // a fault was found
+            goto fault;
         }
         cpy(sig + at, part, len); at += len;
     }
     int left;
     do {
         FLIP();
-        left = slh_layer(&c, part);
+        left = slh_layer(&c, part, sizeof(part));
         if (left < 0) {
-            return 4;
+            goto fault;
         }
         cpy(sig + at, part, (WLEN + hp) * N); at += (WLEN + hp) * N;
     } while (left);
@@ -705,6 +742,13 @@ int main(int argc, char **argv) {
         }
     }
     return 0;
+fault:                                  // a fault was found. The parts made before it left the wedgie already:
+#ifdef SLH_FAULT                        // the test checks each is what an unfaulted run makes
+    printf("partial ");
+    hex(sig, at);
+    printf("\n");
+#endif
+    return 4;
 }
 #else
 static void *buf(mp_obj_t o, size_t min, mp_uint_t flags) {
@@ -773,7 +817,9 @@ static mp_obj_t py_fors(mp_obj_t st, mp_obj_t i, mp_obj_t out) {
     if (c->fors == NONE || n != c->fors || n >= c->k) {      // in order, once each
         mp_raise_ValueError(MP_ERROR_TEXT("out of order"));
     }
-    size_t len = slh_fors(c, n, buf(out, (size_t)(c->a + 1) * N, MP_BUFFER_WRITE));
+    mp_buffer_info_t o;
+    mp_get_buffer_raise(out, &o, MP_BUFFER_WRITE);
+    size_t len = slh_fors(c, n, o.buf, o.len);
     if (!len) {                         // the state is wiped: this signature is over, nothing of it may be sent
         mp_raise_ValueError(MP_ERROR_TEXT("fault"));
     }
@@ -787,7 +833,9 @@ static mp_obj_t py_layer(mp_obj_t st, mp_obj_t out) {
     if (c->fors != c->k || c->layer >= c->d) {      // after every FORS tree, d times
         mp_raise_ValueError(MP_ERROR_TEXT("out of order"));
     }
-    int left = slh_layer(c, buf(out, (size_t)(WLEN + c->hp) * N, MP_BUFFER_WRITE));
+    mp_buffer_info_t o;
+    mp_get_buffer_raise(out, &o, MP_BUFFER_WRITE);
+    int left = slh_layer(c, o.buf, o.len);
     if (left < 0) {
         mp_raise_ValueError(MP_ERROR_TEXT("fault"));
     }
