@@ -31,14 +31,41 @@ wedgie, both Keccak codes, the browser verifier, and the contract-signature pack
 | F5 | Medium | `pqsafe.py` `on_sign`, `slh.c` | Secrets are dropped, not erased: `bytes` copies in Python, stack buffers in C (`blk`, `pad`, `x`, `sk`). No `try/finally`. | The key is a bytearray, zeroed in `finally`. `wipe()` zeros the C state and the stack it used. The PRF and the HMAC zero their buffers. The chip driver's answers are plain bytes, so the app then takes all free memory once (it comes zeroed) and lets it go. `tools/pqchip.mjs` signs, then searches the virtual chip's RAM: nothing found. It finds the key with version 2. | fixed, v3 |
 | F6 | Medium/low | `slh.c`, streaming in `on_sign` | One glitched signature makes an upper one-time key sign a wrong root. That plus one good signature is two messages under a one-time key. Each part is sent before anything is checked. | Compute each layer twice and compare before sending. Costs time: measure it. | open |
 | F7 | Low | `pqsafe.py` `find_key`, `on_make` | A seed already in the slot is adopted with no clear question. A wedgie pre-seeded with a known secret gives away the key. | The question now says the secret is already there and to press no if you didn't put it there. Still open: a way to write a fresh one from that screen (it must not be the default: a wiped wedgie's Safe key lives there). | partly, v3 |
-| F8 | Low | `SlhSafeFactory.make` | Not idempotent. Someone who makes Safe `n` first through Safe's own factory makes `make(..., n)` revert. One wasted transaction; another `n` works. | Skip the proxy call when `safeOf` has code. Needs a new factory address. | fixed in the source, not deployed yet |
+| F8 | Low | `SlhSafeFactory.make` | Not idempotent. Someone who makes Safe `n` first through Safe's own factory makes `make(..., n)` revert. One wasted transaction; another `n` works. | Skip the proxy call when `safeOf` has code. Needs a new factory address. | fixed, deployed 12-01 (new factory) |
 | F9 | Low | `pq.ts` `ownerOf`, `safeOf` | The deposit address comes from an RPC answer. Nothing recomputes it. | Recompute both CREATE2 addresses in the page. Show the Safe address on the wedgie. Sign and `eth_call` a zero-value transaction before money goes in. | open |
 | F10 | Low | `slh.c` `py_fors`, `py_layer`, `slh_begin` | No stage guard. Calling them out of order can reuse a one-time key. The app calls them in order. | The state counts FORS trees and layers. A step out of order raises "out of order". `root()` alone leaves it unable to sign. | fixed, v3 |
 | F11 | Low | `pqsafe.py` field checks | `_num` takes floats and booleans. Unknown chains are signed as "chain N" with "ETH" in the title. Amounts under 1 gwei are not shown. The Safe address shows 14 of 40 digits. | Only ints and digit strings. An unknown chain is a warning page (hold 3 s) and says "coins", not ETH. The whole amount and both whole addresses are shown. | fixed, v2 |
 | F12 | Low | tests | The fork test passes silently with no fork. The low-gas test asserts less than AUDIT.md says. No wrong-length test. The replay check is a bare `expectRevert`. | Done: the fork test skips loudly, `Gas.t.sol`, a wrong-length test, exact reverts (`GS024`). | fixed |
-| F13 | Low | `SlhSigner.verify` | `returndatasize()` is not checked after precompile calls. Still fails closed as far as the auditor could see. | `eq(returndatasize(), 32)` in each `ok`. Needs a new factory address. | fixed in the source, not deployed yet |
+| F13 | Low | `SlhSigner.verify` | `returndatasize()` is not checked after precompile calls. Still fails closed as far as the auditor could see. | `eq(returndatasize(), 32)` in each `ok`. Needs a new factory address. | fixed, deployed 12-01 (new factory) |
 | F14 | Info | keys | One seed must not be used for both parameter sets. The app only makes 128f. | Said in the code (`parts`). | fixed, v3 |
 | F15 | Info | the queue | A posted 1-of-1 signature can be run by whoever holds it while the nonce is current. | Say so on the page. A reject is a real transaction. | open |
+
+### The second review (12-01, the same model, two requests: contracts and `slh.c`; the app and the page)
+
+No way found to make the contract take a signature the key did not make. No attack on the factory.
+No way found for a host to get a signature over bytes other than the ones the pages were built from.
+
+| # | Severity | What | Status |
+| --- | --- | --- | --- |
+| N1 | Medium | F6 again, and worse than written above: a faulted signature still verifies, so nothing after the wedgie can catch it. The check must sit before the next one-time signature, with a second copy of the state. About twice the signing time. | open |
+| N2 | Low/medium | The addresses also depend on the factory's address and `SlhSigner`'s exact bytecode. | fixed: compiler pinned, no metadata, hash pinned in a test, deterministic deployer |
+| N3 | Low | The stack wipe can miss the deepest frames, and runs only at the end. | open |
+| N4 | Low | The C module signs any bytes and reads set 2 as 0. | open |
+| N5 | Low | SK.seed stays in the state after the last layer until `wipe`. | open (the app always wipes) |
+| A1 | Medium | The chain was a grey footer; the Safe address is the same on each chain. | app 5: the chain and the nonce in white on every page |
+| A2 | Medium/low | The nonce was never shown. | app 5 |
+| A3 | Medium/low | With no reader (no memory), the Safe's call to itself read "Unknown", not "can take all". | app 5: "Danger: can take all, changes this Safe" |
+| A4 | Low | "ETH" on an unknown chain inside the reader's pages. | app 5 |
+| A7 | Low | A page did not drop presses from the page before. | app 5 |
+| A8 | Low | Free memory was swept before the chip driver was unloaded. | app 5 |
+| A9 | Info | A junk bundle made a transaction unsignable. | app 5: its red "can't read" page |
+| F7 | Low | Not fixed in app 3: start-up took up a secret already in the chip with no question. | app 5: only "Make the key" does, after its question |
+| B1 | Medium | F9: the deposit address came from an RPC answer. | the page works both addresses out itself |
+| B2 | Medium | One factory constant: a redeploy would hide Safes of the old one. | the page finds and signs for both |
+| B3 | Low | F15: a signature is good until its nonce is used. | the wedgie shows the nonce; the page says nothing yet |
+| B4 | Low | A bundle the wedgie won't take stopped the signing. | fixed |
+| A5, A6 | Low, to verify | The descriptor path runs before the built-in reader; USB while a question is up. | open: check |
+| B5 | Low, to verify | The `rig` install flag. | checked: localhost only, and it still needs the real press |
 
 ### What AUDIT.md says too strongly
 

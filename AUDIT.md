@@ -29,8 +29,12 @@ on SHA-256 (second-preimage resistance and friends). Cost: big signatures and a 
 All repos: github.com/clawdbotatg. All MIT.
 
 Deployed:
-- `SlhSafeFactory` at `0xc7bdA0EF354ff3F547c0DFa15Cd56cfdD6746f62`, Ethereum and Base. Deployed with the
-  deterministic deployer `0x4e59b44847b379578588920cA78FbF26c0B4956C`, salt 0. No owner, no upgrade.
+- `SlhSafeFactory` at `0xe664b6eAD25E3BfC8b054D27b99dcF475dA74947`, Ethereum and Base (12-01, commit `4b430c5`).
+  Deployed with the deterministic deployer `0x4e59b44847b379578588920cA78FbF26c0B4956C`, salt 0. No owner, no
+  upgrade. The source is verified on Sourcify for both chains. Every address depends on `SlhSigner`'s exact
+  code: the compiler and settings are pinned and `contracts/test/Pin.t.sol` checks its hash.
+- The first factory (11-30), `0xc7bdA0EF354ff3F547c0DFa15Cd56cfdD6746f62`, is still there and its Safes still
+  work. It has F8 and F13. The same key has a different owner contract and different Safes under each factory.
 - It uses Safe 1.4.1: SafeL2 `0x29fcB43b46531BcA003ddC8FCB67FFE91900C762`, proxy factory
   `0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67`, fallback handler `0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99`.
 
