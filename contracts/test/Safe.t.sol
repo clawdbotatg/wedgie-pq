@@ -59,8 +59,14 @@ contract SafeTest is Test {
         assertEq(s, saidSafe);
         (, address s1) = f.make(seed, root, fast, 1);          // a second Safe, the same owner contract
         assertEq(s1, f.safeOf(seed, root, fast, 1));
-        vm.expectRevert(bytes("Create2 call failed"));         // Safe's proxy factory: that Safe is made already
-        f.make(seed, root, fast, 0);
+        (address o0, address s0) = f.make(seed, root, fast, 0);       // made already: the same answer, no revert (F8)
+        assertEq(o0, o);
+        assertEq(s0, s);
+        // someone makes Safe 2 first through Safe's own factory: make still answers with it (F8)
+        address s2 = IFactory(FACTORY).createProxyWithNonce(SAFE_L2, f.initializer(o), 2);
+        (, address m2) = f.make(seed, root, fast, 2);
+        assertEq(m2, s2);
+        assertEq(m2, f.safeOf(seed, root, fast, 2));
         SlhSigner owner = SlhSigner(o);
         ISafe safe = ISafe(s);
         vm.deal(address(safe), 1 ether);

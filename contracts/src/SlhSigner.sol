@@ -56,10 +56,13 @@ contract SlhSigner {
             mstore(add(tmp, 48), 0)
             mstore(add(tmp, 50), hash)
             ok := and(ok, staticcall(gas(), 2, tmp, 82, add(tmp, 32), 32))
+            ok := and(ok, eq(returndatasize(), 32))
             mstore(add(tmp, 64), 0)
             ok := and(ok, staticcall(gas(), 2, tmp, 68, dig, 32))
+            ok := and(ok, eq(returndatasize(), 32))
             mstore8(add(tmp, 67), 1)
             ok := and(ok, staticcall(gas(), 2, tmp, 68, add(dig, 32), 32))
+            ok := and(ok, eq(returndatasize(), 32))
 
             // From the digest: k FORS leaves (a bits each), then which tree, then which leaf in it.
             let tree
@@ -87,6 +90,7 @@ contract SlhSigner {
                     mstore(add(buf, 64), shl(80, or(base, ti)))
                     mstore(add(buf, 86), calldataload(at))
                     ok := and(ok, staticcall(gas(), 2, buf, 102, 0, 32))
+                    ok := and(ok, eq(returndatasize(), 32))
                     node := mload(0)
                     at := add(at, 16)
                     for { let j := 0 } lt(j, a) { j := add(j, 1) } {
@@ -102,12 +106,14 @@ contract SlhSigner {
                             mstore(add(buf, 102), node)
                         }
                         ok := and(ok, staticcall(gas(), 2, buf, 118, 0, 32))
+                        ok := and(ok, eq(returndatasize(), 32))
                         node := mload(0)
                         at := add(at, 16)
                     }
                     mstore(add(big, add(86, shl(4, i))), node)
                 }
                 ok := and(ok, staticcall(gas(), 2, big, add(86, shl(4, k)), 0, 32))
+                ok := and(ok, eq(returndatasize(), 32))
                 node := mload(0)
             }
 
@@ -131,10 +137,12 @@ contract SlhSigner {
                     for { } lt(dg, 15) { dg := add(dg, 1) } {
                         mstore8(add(buf, 85), dg)
                         ok := and(ok, staticcall(gas(), 2, buf, 102, add(buf, 86), 32))
+                        ok := and(ok, eq(returndatasize(), 32))
                     }
                     mstore(add(big, add(86, shl(4, i))), mload(add(buf, 86)))
                 }
                 ok := and(ok, staticcall(gas(), 2, big, 646, 0, 32))
+                ok := and(ok, eq(returndatasize(), 32))
                 node := mload(0)
                 at := add(at, 560)
                 let tb := or(lt_, shl(96, 2))
@@ -150,6 +158,7 @@ contract SlhSigner {
                         mstore(add(buf, 102), node)
                     }
                     ok := and(ok, staticcall(gas(), 2, buf, 118, 0, 32))
+                    ok := and(ok, eq(returndatasize(), 32))
                     node := mload(0)
                     at := add(at, 16)
                 }

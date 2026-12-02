@@ -41,11 +41,15 @@ contract SlhSafeFactory {
         return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), SAFE_FACTORY, salt, code)))));
     }
 
-    /// Makes the owner contract (if it isn't there yet) and Safe number n.
+    /// Makes the owner contract and Safe number n, each only if it isn't there yet: someone who made either
+    /// first (anyone may, the addresses are the same) can't make this revert.
     function make(bytes16 seed, bytes16 root, bool fast, uint256 n) external returns (address owner, address safe) {
         owner = ownerOf(seed, root, fast);
         if (owner.code.length == 0) new SlhSigner{salt: 0}(seed, root, fast);
-        safe = ISafeProxyFactory(SAFE_FACTORY).createProxyWithNonce(SAFE_L2, initializer(owner), n);
-        emit Made(seed, root, owner, safe);
+        safe = safeOf(seed, root, fast, n);
+        if (safe.code.length == 0) {
+            require(ISafeProxyFactory(SAFE_FACTORY).createProxyWithNonce(SAFE_L2, initializer(owner), n) == safe, "not the Safe");
+            emit Made(seed, root, owner, safe);
+        }
     }
 }
