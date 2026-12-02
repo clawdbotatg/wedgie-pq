@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
+pragma solidity 0.8.28;
 
 /// A Safe owner that is an SLH-DSA key (FIPS 205, SHA2-128s or SHA2-128f) instead of an elliptic-curve key.
 /// The Safe asks it "is this signature good?" (EIP-1271). It checks an SLH-DSA signature of the 32-byte

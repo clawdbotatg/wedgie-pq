@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
+pragma solidity 0.8.28;
 
 import {SlhSigner} from "./SlhSigner.sol";
 
@@ -14,13 +14,15 @@ interface ISafeSetup {
 }
 
 /// Makes a Safe 1.4.1 whose only owner is an SLH-DSA key, in one transaction. The addresses depend only on
-/// the key (and n), so anyone can work them out before anything is made, and anyone may make them.
+/// the key, n, this factory's address and SlhSigner's exact code (so: the compiler and settings in foundry.toml,
+/// which are pinned). Anyone can work them out before anything is made, and anyone may make them. Deployed
+/// with the deterministic deployer, salt 0: anyone can put this factory at the same address on any chain.
 contract SlhSafeFactory {
     address public constant SAFE_FACTORY = 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67;
     address public constant SAFE_L2 = 0x29fcB43b46531BcA003ddC8FCB67FFE91900C762;
     address public constant HANDLER = 0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99;
 
-    event Made(bytes16 indexed seed, bytes16 indexed root, address owner, address safe);
+    event Made(bytes16 indexed seed, bytes16 indexed root, address owner, address safe, bool fast, uint256 n);
 
     /// Where this key's owner contract is, or will be.
     function ownerOf(bytes16 seed, bytes16 root, bool fast) public view returns (address) {
@@ -49,7 +51,7 @@ contract SlhSafeFactory {
         safe = safeOf(seed, root, fast, n);
         if (safe.code.length == 0) {
             require(ISafeProxyFactory(SAFE_FACTORY).createProxyWithNonce(SAFE_L2, initializer(owner), n) == safe, "not the Safe");
-            emit Made(seed, root, owner, safe);
+            emit Made(seed, root, owner, safe, fast, n);
         }
     }
 }
