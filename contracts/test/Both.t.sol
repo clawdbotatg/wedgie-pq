@@ -321,6 +321,30 @@ contract BothSafeTest is Test {
     function test_small() public { send(false); }
     function test_fast() public { send(true); }
 
+    /// What a wedgie signed: PQ Safe Signer 8 on a virtual RP2040 (wedgie-dev: node tools/pqchip.mjs --only-both
+    /// --both-out test/wedgie.json), packed as wedgie.dev/pqsafe packs it. The real BothSigner takes those very
+    /// bytes, on the chain it signed for and no other.
+    function test_what_a_wedgie_signed() public {
+        if (FACTORY.code.length == 0) {
+            vm.skip(true, "no fork: needs --fork-url <an Alchemy URL, Ethereum or Base>");
+            return;
+        }
+        string memory j = vm.readFile("test/wedgie.json");
+        uint256 chain = vm.parseJsonUint(j, ".chainId");
+        bytes32 hash = vm.parseJsonBytes32(j, ".hash");
+        bytes memory sig = vm.parseJsonBytes(j, ".signature");
+        p256();
+        vm.chainId(chain);
+        address o = new BothSafeFactory().ensure(uint256(vm.parseJsonBytes32(j, ".x")), uint256(vm.parseJsonBytes32(j, ".y")),
+            bytes16(vm.parseJsonBytes(j, ".seed")), bytes16(vm.parseJsonBytes(j, ".root")), true);
+        assertEq(o, vm.parseJsonAddress(j, ".owner"));             // the address the wedgie and the page worked out
+        BothSigner both = BothSigner(o);
+        assertEq(both.isValidSignature(hash, sig), bytes4(0x1626ba7e));
+        assertEq(both.isValidSignature(hash ^ bytes32(uint256(1)), sig), bytes4(0xffffffff));
+        vm.chainId(chain + 1);
+        assertEq(both.isValidSignature(hash, sig), bytes4(0xffffffff));
+    }
+
     /// A Safe that an SLH-DSA key owns alone (today's /pqsafe) swaps that owner for the one that needs both.
     /// Its address stays. After, the SLH-DSA key alone moves nothing.
     function test_an_slh_safe_moves_to_both() public {
