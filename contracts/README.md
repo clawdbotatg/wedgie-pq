@@ -18,6 +18,7 @@ node ../tools/acvp_ts.mjs <path to wedgie-dev>/src/pq/slh.ts      # the browser'
 | `test/Fuzz.t.sol` | Random keys, signed by OpenSSL and by `mp/slh/slh.c` (they must agree byte for byte). The contract accepts them and refuses every changed copy: about 300 changes a run for 128f, 840 for 128s, 40 runs each. |
 | `test/Gas.t.sol` | Too little gas never gives a yes. Nor does a SHA-256 precompile that fails, is empty, or gives junk. |
 | `test/Safe.t.sol` | A real Safe 1.4.1 on a fork: make, send, replay refused (GS024). |
+| `test/Both.t.sol` | `BothSigner`, the owner that needs a P-256 key and an SLH-DSA key. With stand-in signers: yes only when both say yes, the SLH-DSA key asked about the hash tied to the chain and the contract, a signer that reverts, has no code or answers oddly is a no. On a fork (`--match-contract BothSafeTest`, as `SafeTest`): a real Safe 1.4.1 and Safe's own passkey signer: make, send, each key alone refused, and an SLH-DSA-only Safe swapping its owner for this one. Build `cache/slhhost` once first (run `SafeTest`): three tests building it at once collide. |
 
 ## NIST's vectors and what they can't reach
 
