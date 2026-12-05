@@ -35,6 +35,12 @@ Deployed:
   Deployed with the deterministic deployer `0x4e59b44847b379578588920cA78FbF26c0B4956C`, salt 0. No owner, no
   upgrade. The source is verified on Sourcify for both chains. Every address depends on `SlhSigner`'s exact
   code: the compiler and settings are pinned and `contracts/test/Pin.t.sol` checks its hash.
+- `BothSafeFactory` at `0xAFC14d51bf3aCf40c3c33409eB29e6265E24729b`, Ethereum and Base (12-05, branch `both`,
+  commit `0ad8604`; the same deployer, salt 0). Verified on Etherscan, Basescan and Sourcify. It makes a Safe whose
+  owner is `BothSigner`: the SLH-DSA key and a P-256 key (Safe's passkey signer), both needed. No address depends
+  on this factory: the `SlhSigner` and the `BothSigner` go out through the deterministic deployer, so a key's
+  `SlhSigner` here is at another address than `SlhSafeFactory`'s. `BothSigner` and this factory are **not
+  reviewed yet**: `SlhSigner` is unchanged. Tests: `contracts/test/Both.t.sol`.
 - The first factory (11-30), `0xc7bdA0EF354ff3F547c0DFa15Cd56cfdD6746f62`, is still there and its Safes still
   work. It has F8 and F13. The same key has a different owner contract and different Safes under each factory.
 - It uses Safe 1.4.1: SafeL2 `0x29fcB43b46531BcA003ddC8FCB67FFE91900C762`, proxy factory
