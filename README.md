@@ -90,6 +90,36 @@ same times to the millisecond.
 
 Try it with a wedgie plugged in: [wedgie.dev/pq](https://wedgie.dev/pq).
 
+## leanSphincs-f (SPHINCS-'s scheme, one key for about 20,000 signatures)
+
+`mp/lsf/lsf.c`: a signer for leanSphincs-f over keccak256, the scheme of
+[nconsigny/SPHINCS-](https://github.com/nconsigny/SPHINCS-) (`docs/leanSphincs-f-keccak.md` there). The scheme, the
+bytes and the on-chain verifier are theirs, unchanged. This is only a signer that fits a wedgie. 4,660-byte
+signatures (SLH-DSA 128f: 17,088). Not the NIST standard. Their repo says: research, not audited. So is this.
+
+The wedgie keeps their "Light" key: 8,192 one-time keys, rated for 20,000 signatures, and 1,024 tree nodes in a
+16 KB file. A signature is held whole and checked the way the contract checks it before it is given out.
+
+```sh
+python3 tools/check_lsf.py path/to/SPHINCS-     # their 6 vectors, the wedgie's way against the plain way, their Python signer: the same bytes
+node tools/chip_lsf.mjs                          # on a virtual RP2040: the times, and the host's bytes
+python3 tools/gen_round.py > mp/lsf/lsf_round.h  # the unrolled Keccak rounds
+```
+
+Virtual RP2040 at 125 MHz, firmware 0.3.87 (2026-12-07). Not on a real wedgie yet.
+
+| | |
+|---|---|
+| Keccak-f, plain C | 1,218 a second |
+| Keccak-f, unrolled (what is used) | 4,338 a second |
+| Make the key (once) | about 7 minutes (1,024 nodes, 0.42 s each) |
+| Sign | about 7 to 9 s: the 20 FORS trees 5.7 s, finding the randomizer 0.8 s on average 1.9 s, the rest 0.8 s |
+| Module | 11 KB. State 5.7 KB |
+
+Faults: this scheme has one tree layer, so no upper one-time key signs a root (what `slh.c` guards). A fault
+gives a signature that fails the check and is never given out, or one more signature of the same leaf's key,
+which the scheme already counts on. This reasoning is not reviewed yet.
+
 ## Next
 
 Done: the seed in the Trust M (`app/pq_seed.py`, not locked yet), a counter so no key number is
