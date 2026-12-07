@@ -141,3 +141,11 @@ signature, 1.1M with the 7.9 KB one. Try it: wedgie.dev/pqsafe, or `tools/safe_s
 cd contracts && forge install foundry-rs/forge-std --no-git && forge test
 cc -O2 -DSLH_HOST -o /tmp/slhhost ../mp/slh/slh.c && forge test --ffi --match-contract SafeTest --fork-url <an Alchemy URL>
 ```
+
+## A Safe owned by a leanSphincs-f key
+
+`contracts/src/LeanSafeFactory.sol`: the same Safe, checked by [SPHINCS-](https://github.com/nconsigny/SPHINCS-)'s
+verifier and key contract, their code byte for byte. The signature is 4,660 bytes. A send costs about 250,000
+gas with the key alone and about 610,000 in the test with a P-256 key beside it (less on Base: see
+[contracts/README.md](contracts/README.md)). The wedgie's signer is `mp/lsf/lsf.c`. Tested on a Base fork.
+Not on a chain yet. Not audited.
