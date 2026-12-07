@@ -8,7 +8,7 @@ import {SlhSafeFactory} from "../src/SlhSafeFactory.sol";
 import {BothSafeFactory} from "../src/BothSafeFactory.sol";
 
 /// A signer that answers as told. how: 0 yes to (hash, sig) it was made with, no to anything else.
-/// 1 reverts. 2 the wrong answer. 5 the legacy form's answer.
+/// 1 reverts. 2 the wrong answer. 5 the legacy form's answer. 6 reverts, and the revert's bytes are a yes.
 contract FakeSigner {
     bytes32 immutable want;
     bytes32 immutable wantSig;
@@ -26,8 +26,10 @@ contract FakeSigner {
         if (how == 2) word = bytes32(uint256(1));
         if (how == 5) word = bytes32(bytes4(0x20c13b0b));
         if (how == 0 && (hash != want || keccak256(sig) != wantSig)) word = bytes32(bytes4(0xffffffff));
+        uint256 h = how;
         assembly {
             mstore(0, word)
+            if eq(h, 6) { revert(0, 32) }
             return(0, 32)
         }
     }
@@ -119,8 +121,8 @@ contract BothSignerTest is Test {
     }
 
     function test_a_signer_that_reverts_or_answers_wrong() public {
-        uint256[3] memory hows = [uint256(1), 2, 5];
-        for (uint256 i = 0; i < 3; i++) {
+        uint256[4] memory hows = [uint256(1), 2, 5, 6];
+        for (uint256 i = 0; i < 4; i++) {
             uint256 how = hows[i];
             assertFalse(make(how, 0).verify(H, abi.encode(A, B)));
             assertFalse(make(0, how).verify(H, abi.encode(A, B)));
