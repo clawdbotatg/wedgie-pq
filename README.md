@@ -148,4 +148,9 @@ cc -O2 -DSLH_HOST -o /tmp/slhhost ../mp/slh/slh.c && forge test --ffi --match-co
 verifier and key contract, their code byte for byte. The signature is 4,660 bytes. A send costs about 250,000
 gas with the key alone and about 610,000 in the test with a P-256 key beside it (less on Base: see
 [contracts/README.md](contracts/README.md)). The wedgie's signer is `mp/lsf/lsf.c`. Tested on a Base fork.
-Not on a chain yet. Not audited.
+Not audited.
+
+On Ethereum and Base since 2026-12-07, where the deterministic deployer puts it (salt 0):
+`0x96dB92D272935825DD7a529Cb46Cd816F2189D99`. The shared verifier will be at
+`0x51cc646bd36A19A519e20AffF7E98c9e19a03cd4` (the first key made on a chain puts it there). PQ Safe Signer 13
+([wedgie-pqsafe](https://github.com/clawdbotatg/wedgie-pqsafe)) and wedgie.dev/pqsafe use it.
