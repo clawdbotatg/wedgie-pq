@@ -31,8 +31,9 @@ t = now(); s = L.param(S, P); print("param ms", td(now(), t), "s", s, binascii.h
 t = now(); L.kept(P, S, 0, n16); k0 = td(now(), t)
 f = open("/cache.bin", "rb"); c0 = f.read(16); f.close()
 print("kept node ms", k0, "x1024 =", k0 * 1024 // 1000, "s to make a key", "same as host" if bytes(n16) == c0 else "DIFFERENT")
-f = open("/cache.bin", "rb"); allc = f.read(); f.close()
-t = now(); L.root(P, S, allc, root); print("root ms", td(now(), t), binascii.hexlify(root).decode()); del allc; gc.collect()
+fo = bytearray(176); f = open("/cache.bin", "rb"); t = now()
+for j in range(1024): L.fold(P, fo, j, f.read(16))
+f.close(); L.top(P, S, fo, root); print("root ms", td(now(), t), binascii.hexlify(root).decode(), "the host's" if binascii.hexlify(root).decode() == "${want[1]}" else "DIFFERENT")
 st = bytearray(L.size()); sig = bytearray(4660)
 t0 = now(); L.begin(st, S, P, root, m)
 t = now(); n = 0

@@ -510,25 +510,36 @@ static mp_obj_t py_kept(size_t n, const mp_obj_t *a) {
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(kept_obj, 4, 4, py_kept);
-// root(P, seed32, nodes, out16): making the key: the public key's root from all 1,024 kept nodes (16,384 bytes).
-static mp_obj_t py_root(size_t n, const mp_obj_t *a) {
-    const uint8_t *P = RD(a[0], N), *nodes = RD(a[2], N << (KEPT - CL));
-    uint8_t st[KEPT - CL + 1][N], node[N];
-    uint32_t s = lsf_s(P, KEPT);
-    for (uint32_t j = 0; j < ((uint32_t)1 << (KEPT - CL)); j++) {
-        unsigned level = CL;
-        cpy(node, nodes + N * j, N);
-        while (level < KEPT && ((j >> (level - CL)) & 1)) {
-            level++;
-            xmss_node(P, level, ((s << KEPT) >> level) + (j >> (level - CL)), st[level - 1 - CL], node, node);
-        }
-        cpy(st[level - CL], node, N);
+// fold(P, st, j, node16): making the key: kept node j (0, 1, 2.. in order) into the fold st (a bytearray of 176
+// bytes the caller keeps): the subtree's root is worked out as the nodes come, none of them held.
+static mp_obj_t py_fold(size_t n, const mp_obj_t *a) {
+    const uint8_t *P = RD(a[0], N);
+    uint8_t (*st)[N] = (uint8_t (*)[N])buf(a[1], (KEPT - CL + 1) * N, MP_BUFFER_WRITE);
+    uint32_t j = (uint32_t)mp_obj_get_int(a[2]), s = lsf_s(P, KEPT);
+    unsigned level = CL;
+    uint8_t node[N];
+    if (j >= ((uint32_t)1 << (KEPT - CL))) {
+        mp_raise_ValueError(MP_ERROR_TEXT("node"));
     }
-    fold_up(P, RD(a[1], 32), KEPT, s, node);
+    cpy(node, RD(a[3], N), N);
+    while (level < KEPT && ((j >> (level - CL)) & 1)) {
+        level++;
+        xmss_node(P, level, ((s << KEPT) >> level) + (j >> (level - CL)), st[level - 1 - CL], node, node);
+    }
+    cpy(st[level - CL], node, N);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(fold_obj, 4, 4, py_fold);
+// top(P, seed32, st, out16): making the key: after all 1,024 nodes went into st, the public key's root.
+static mp_obj_t py_top(size_t n, const mp_obj_t *a) {
+    const uint8_t *P = RD(a[0], N);
+    uint8_t node[N];
+    cpy(node, RD(a[2], (KEPT - CL + 1) * N) + (KEPT - CL) * N, N);
+    fold_up(P, RD(a[1], 32), KEPT, lsf_s(P, KEPT), node);
     cpy(WR(a[3], N), node, N);
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(root_obj, 4, 4, py_root);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(top_obj, 4, 4, py_top);
 // begin(state, seed32, P, root, hash32)
 static mp_obj_t py_begin(size_t n, const mp_obj_t *a) {
     lsf_begin(STATE(a[0]), RD(a[1], 32), RD(a[2], N), RD(a[3], N), RD(a[4], 32));
@@ -582,7 +593,8 @@ mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *a
     mp_store_global(MP_QSTR_size, MP_OBJ_FROM_PTR(&size_obj));
     mp_store_global(MP_QSTR_param, MP_OBJ_FROM_PTR(&param_obj));
     mp_store_global(MP_QSTR_kept, MP_OBJ_FROM_PTR(&kept_obj));
-    mp_store_global(MP_QSTR_root, MP_OBJ_FROM_PTR(&root_obj));
+    mp_store_global(MP_QSTR_fold, MP_OBJ_FROM_PTR(&fold_obj));
+    mp_store_global(MP_QSTR_top, MP_OBJ_FROM_PTR(&top_obj));
     mp_store_global(MP_QSTR_begin, MP_OBJ_FROM_PTR(&begin_obj));
     mp_store_global(MP_QSTR_grind, MP_OBJ_FROM_PTR(&grind_obj));
     mp_store_global(MP_QSTR_fors, MP_OBJ_FROM_PTR(&fors_obj));
