@@ -51,7 +51,7 @@ while True:
     if not part: break
     L.feed(st, part)
 f.close(); fe = td(now(), t)
-t = now(); L.finish(st, sig); fi = td(now(), t)
+t = now(); L.finish(st, st); fi = td(now(), t); sig[:] = st[:4660]   # in place, as PQ Safe Signer does
 tot = td(now(), t0)
 gc.collect()
 print("R", '{"grind_ms": %d, "fors_ms": %d, "wots_ms": %d, "block_ms": %d, "feed_ms": %d, "finish_ms": %d, "sign_ms": %d, "free": %d}' % (g, fo, w, b, fe, fi, tot, gc.mem_free()))

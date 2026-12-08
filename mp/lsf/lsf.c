@@ -362,6 +362,11 @@ static int lsf_finish(lsf_t *c, uint8_t *out) {
     if (c->stage != ST_DONE) { lsf_wipe(c); return -1; }
     for (unsigned l = KEPT; l < H; l++) surrogate(c->P, c->S, l, c->sig + OFF_P + N * l);
     ok = lsf_verify(c->P, c->root, c->m, c->sig);
+    if (ok && out == (uint8_t *)c) {            // in place: the signature to the state's start, zeros after it
+        cpy(out, c->sig, SIGLEN);               // (it moves down, so an ascending copy is right)
+        zero(out + SIGLEN, sizeof(*c) - SIGLEN);
+        return ok;
+    }
     if (ok) cpy(out, c->sig, SIGLEN);
     else zero(out, SIGLEN);
     lsf_wipe(c);
@@ -571,7 +576,7 @@ static mp_obj_t py_feed(mp_obj_t st, mp_obj_t nodes) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(feed_obj, py_feed);
 // finish(state, out): the signature (4,660 bytes) into out, checked as the contract checks it. The state is
-// wiped. A signature that does not check is never given out: out is zeroed and this raises.
+// wiped. out may be the state itself (no second block of memory): the signature is then its first 4,660 bytes. A signature that does not check is never given out: out is zeroed and this raises.
 static mp_obj_t py_finish(mp_obj_t st, mp_obj_t out) {
     int r = lsf_finish(STATE(st), WR(out, SIGLEN));
     if (r != 1) {
