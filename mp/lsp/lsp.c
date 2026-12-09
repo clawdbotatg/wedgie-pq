@@ -34,6 +34,13 @@ static void cpy(uint8_t *d, const uint8_t *s, size_t n) { while (n--) *d++ = *s+
 static void zero(void *p, size_t n) { volatile uint8_t *v = (volatile uint8_t *)p; while (n--) *v++ = 0; }
 static int same(const uint8_t *a, const uint8_t *b, size_t n) { uint8_t r = 0; while (n--) r |= *a++ ^ *b++; return r == 0; }
 
+// What the last calls left on the stack (hash states that took in secrets) is zeroed: called at the end of
+// every step that touches the seed, from the same depth as the work.
+static void __attribute__((noinline, unused)) scrub(void) {
+    volatile uint8_t pad[1280];
+    for (size_t i = 0; i < sizeof(pad); i++) pad[i] = 0;
+}
+
 // ---- Keccak-f[1600], and the two sponges over it (rate 136): Keccak-256 (Ethereum's) and SHAKE256.
 // A little-endian CPU. ----
 static const uint64_t RC[24] = {
@@ -323,17 +330,20 @@ typedef struct {
 static void lsp_wipe(lsp_t *c) { zero(c, sizeof(*c)); }
 
 // Start a signature of m (36 bytes) under seed S. P and root: the public key (as kept in the file).
-static void lsp_begin(lsp_t *c, const uint8_t *S, const uint8_t *P, const uint8_t *root, const uint8_t *m) {
+// 0, or -1 if P is not this seed's (nothing is started).
+static int lsp_begin(lsp_t *c, const uint8_t *S, const uint8_t *P, const uint8_t *root, const uint8_t *m) {
     kec_t k;
     uint8_t p2[N], prf[32];
     lsp_wipe(c);
-    cpy(c->S, S, 32); cpy(c->P, P, N); cpy(c->root, root, N); cpy(c->m, m, MSG);
     lsp_keys(S, p2, prf);
+    if (!same(p2, P, N)) { zero(prf, sizeof(prf)); return -1; }
+    cpy(c->S, S, 32); cpy(c->P, P, N); cpy(c->root, root, N); cpy(c->m, m, MSG);
     k_init(&k);
     k_add(&k, prf, 32); k_add(&k, P, N); k_add(&k, FRAME, sizeof(FRAME)); k_add(&k, m, MSG);
     k_end(&k, c->r0);
     zero(prf, sizeof(prf)); zero(&k, sizeof(k));
     c->stage = ST_GRIND;
+    return 0;
 }
 // Try up to n randomizers (R0 + i, a 144-bit big-endian number) for one whose leaf is among the kept ones.
 // 1: found, and the FORS trees are next. 0: call again.
@@ -377,7 +387,7 @@ static int lsp_fors(lsp_t *c) {
 static int lsp_low(lsp_t *c) {
     uint32_t e, leaf, tree;
     uint8_t *at;
-    if (c->stage != ST_LOW) return -1;
+    if (c->stage != ST_LOW || c->layer > 1 || c->unit >= LOW_STEPS) return -1;
     e = c->index >> (LOW * c->layer); leaf = e & 31; tree = e >> LOW;
     at = c->sig + (c->layer ? OFF_L1 : OFF_L0);
     if (c->unit == 0) {
@@ -525,7 +535,7 @@ int main(int argc, char **argv) {
             unsigned long p0 = perms, g0;
             int ok, steps = 0;
             unhex(argv[a], m, MSG);
-            lsp_begin(&c, S, P, root, m);
+            if (lsp_begin(&c, S, P, root, m) < 0) { fprintf(stderr, "begin\n"); return 1; }
             while (!lsp_grind(&c, 500)) { }
             g0 = perms;
             while (lsp_fors(&c) > 0) { }
@@ -577,6 +587,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(size_obj, py_size);
 // param(seed32, out18): P, the public key's first half.
 static mp_obj_t py_param(mp_obj_t S, mp_obj_t out) {
     lsp_keys(RD(S, 32), WR(out, N), 0);
+    scrub();
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(param_obj, py_param);
@@ -587,6 +598,7 @@ static mp_obj_t py_kept(size_t n, const mp_obj_t *a) {
         mp_raise_ValueError(MP_ERROR_TEXT("leaf"));
     }
     lsp_kept(RD(a[0], N), RD(a[1], 32), (uint32_t)j, WR(a[3], N));
+    scrub();
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(kept_obj, 4, 4, py_kept);
@@ -607,12 +619,17 @@ static mp_obj_t py_root(size_t n, const mp_obj_t *a) {
     cpy(node, RD(a[2], (KEPT + 1) * N) + KEPT * N, N);
     lsp_root(RD(a[0], N), RD(a[1], 32), node);
     cpy(WR(a[3], N), node, N);
+    scrub();
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(root_obj, 4, 4, py_root);
 // begin(state, seed32, P, root, message36)
 static mp_obj_t py_begin(size_t n, const mp_obj_t *a) {
-    lsp_begin(STATE(a[0]), RD(a[1], 32), RD(a[2], N), RD(a[3], N), RD(a[4], MSG));
+    int r = lsp_begin(STATE(a[0]), RD(a[1], 32), RD(a[2], N), RD(a[3], N), RD(a[4], MSG));
+    scrub();
+    if (r < 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("not this seed's key"));
+    }
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(begin_obj, 5, 5, py_begin);
@@ -620,12 +637,12 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(begin_obj, 5, 5, py_begin);
 static mp_obj_t py_grind(mp_obj_t st, mp_obj_t n) { return step(lsp_grind(STATE(st), (uint32_t)mp_obj_get_int(n))); }
 static MP_DEFINE_CONST_FUN_OBJ_2(grind_obj, py_grind);
 // fors(state): the next of the 16 trees. Returns how many are left.
-static mp_obj_t py_fors(mp_obj_t st) { return step(lsp_fors(STATE(st))); }
+static mp_obj_t py_fors(mp_obj_t st) { int r = lsp_fors(STATE(st)); scrub(); return step(r); }
 static MP_DEFINE_CONST_FUN_OBJ_1(fors_obj, py_fors);
 // low(state): the next of the 18 steps of the two lower layers. Returns how many are left.
-static mp_obj_t py_low(mp_obj_t st) { return step(lsp_low(STATE(st))); }
+static mp_obj_t py_low(mp_obj_t st) { int r = lsp_low(STATE(st)); scrub(); return step(r); }
 static MP_DEFINE_CONST_FUN_OBJ_1(low_obj, py_low);
-static mp_obj_t py_top(mp_obj_t st) { return step(lsp_top(STATE(st))); }
+static mp_obj_t py_top(mp_obj_t st) { int r = lsp_top(STATE(st)); scrub(); return step(r); }
 static MP_DEFINE_CONST_FUN_OBJ_1(top_obj, py_top);
 // feed(state, leaves): the next kept leaves, in order (a multiple of 18 bytes). Returns how many are left.
 static mp_obj_t py_feed(mp_obj_t st, mp_obj_t leaves) {
@@ -646,6 +663,7 @@ static MP_DEFINE_CONST_FUN_OBJ_2(feed_obj, py_feed);
 // is never given out: this raises.
 static mp_obj_t py_finish(mp_obj_t st, mp_obj_t out) {
     int r = lsp_finish(STATE(st), WR(out, SIGLEN));
+    scrub();
     if (r != 1) {
         mp_raise_ValueError(MP_ERROR_TEXT("fault"));
     }

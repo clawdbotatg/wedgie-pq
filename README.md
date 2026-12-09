@@ -45,6 +45,13 @@ cd mp/lsp && uv run --with pyelftools --with ar make MPY_DIR=/path/to/micropytho
 
 What is below is from before: SLH-DSA (PQ Safe Signer up to 12) and leanSphincs-f from nconsigny/SPHINCS- (13).
 
+Faults (a review, 12-09): the check in `finish` is not enough by itself. A flipped bit in a tree off the signed
+path changes a root and its proof together: the signature still checks, and the one-time key above has signed
+a wrong value. 353 of 400 one-bit faults got through. Two values under one such key: about 2^53 hashes to
+forge; three: 2^33. So the caller must sign twice and give the signature out only if both are the same bytes
+(the same message always gives the same bytes). PQ Safe Signer 14 does. `begin` now refuses a P that is not
+the seed's, `low` refuses a state out of range, and each step zeroes the stack it used.
+
 ## What's here
 
 | Path | What |
