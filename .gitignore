@@ -6,3 +6,5 @@ mp/p2/.mpy_ld_cache-*/
 mp/slh/build-armv6m/
 mp/slh/slh.mpy
 mp/slh/.mpy_ld_cache-*/
+mp/lsp/build-armv6m/
+mp/lsp/.mpy_ld_cache-*/

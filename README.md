@@ -14,6 +14,37 @@ needs hash signatures inside a hash-based proof). Background:
 
 Prototype. Not audited. Don't put money on it.
 
+## leanSPHINCS (the Ethereum Foundation's): what a wedgie signs with now (12-09)
+
+[ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs): a hash-based signature for Ethereum with a
+Lean 4 proof that the scheme is secure. Under audit there, it may change. Used here at commit 164608f.
+
+- `mp/lsp/lsp.c`: the signer, for a wedgie and for this computer. Their scheme, unchanged: it gives their four
+  test vectors byte for byte, and key making costs exactly the 565,258 permutations their proof states. A wedgie
+  keeps 1,024 leaves of the top tree (18 KB, nothing secret). 5,646-byte signatures, 340,000 per key (proven).
+  On a virtual RP2040: 2 minutes for a key, about 19 seconds a signature. The whole signature is checked the way
+  the contract checks it before any byte is given out. Not reviewed.
+- `contracts/src/LeanSphincsCode.sol`: their verifier's creation code, built there with their settings, kept as
+  bytes. Nothing in it is ours.
+- `contracts/src/LeanKey.sol`: ours, 38 lines. It holds one public key and hands each signature to their verifier.
+  The key signs 36 bytes: the hash and four zero bytes. NOT AUDITED.
+- `contracts/src/BothSigner.sol`: ours, unchanged. A Safe owner that needs a P-256 key and the LeanKey. NOT AUDITED.
+- `contracts/src/SphincsSafeFactory.sol`: makes the contracts and the Safe in one transaction. No address depends
+  on it and no Safe ever asks it anything. NOT AUDITED.
+
+On Ethereum and Base (deterministic deployer, salt 0), both verified on Etherscan and Basescan:
+the verifier `0xE8Af336614708DBd2fe73dA93c9ba06BDc8451c5`, the factory `0xEAbF6564340eFBCbee0847a077aDdaf309952234`.
+
+```
+python3 tools/check_lsp.py path/to/lean-sphincs [--python]   # their 4 vectors; --python: their Python signer, a random key
+node tools/chip_lsp.mjs                                      # on a virtual RP2040: the times, and the host's bytes
+cd contracts && forge test --ffi --match-contract SphincsTest
+forge test --ffi --match-contract SphincsSafeTest --fork-url <an Alchemy URL, Ethereum or Base> -vv
+cd mp/lsp && uv run --with pyelftools --with ar make MPY_DIR=/path/to/micropython-v1.29.0 CFLAGS_EXTRA="-I../p2/stubs -ffreestanding -O2"
+```
+
+What is below is from before: SLH-DSA (PQ Safe Signer up to 12) and leanSphincs-f from nconsigny/SPHINCS- (13).
+
 ## What's here
 
 | Path | What |
