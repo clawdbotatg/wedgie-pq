@@ -265,6 +265,20 @@ static void digits(const uint8_t *m, uint8_t *dg) {
     dg[32] = (csum >> 8) & 15; dg[33] = (csum >> 4) & 15; dg[34] = csum & 15;
 }
 
+// The same 35 digits, worked out another way, for the check (wots_open): the nibbles from a 64-bit walk, the
+// checksum as 480 less their sum. The signer and its checks then share no digit code: a lasting fault in either
+// is a mismatch, never a second value under a one-time key (audit 12-10, S1).
+static void digits2(const uint8_t *m, uint8_t *dg) {
+    uint32_t sum = 0;
+    for (int i = 31; i >= 0; i--) {
+        uint32_t d = (m[i >> 1] >> ((i & 1) ? 0 : 4)) & 15;
+        dg[i] = (uint8_t)d;
+        sum += d;
+    }
+    sum = 480 - sum;
+    dg[34] = sum % 16; dg[33] = (sum / 16) % 16; dg[32] = sum / 256;
+}
+
 static void wots_secret(const slh_t *c, const adrs_t *a, uint32_t i, uint8_t *out) {
     adrs_t sk = *a;
     sk.type = WOTS_PRF; sk.w2 = i; sk.w3 = 0;
@@ -323,7 +337,7 @@ static void wots_open(const slh_t *c, const adrs_t *a0, uint32_t kp, const uint8
     set_type(&pk, WOTS_PK);
     pk.w1 = kp;
     tl_begin(c, &pk, &s);
-    digits(m, dg);
+    digits2(m, dg);
     set_type(&a, WOTS_HASH);
     a.w1 = kp;
     for (uint32_t i = 0; i < WLEN; i++) {
