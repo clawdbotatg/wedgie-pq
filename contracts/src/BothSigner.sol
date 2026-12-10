@@ -2,7 +2,8 @@
 pragma solidity 0.8.28;
 
 /// A Safe owner that is two keys at once: a signature is good only when BOTH say so.
-///   curve: Safe's passkey signer (P-256). A wedgie's chip key or a phone's passkey: it can't be copied out.
+///   curve: Safe's passkey signer (P-256). A wedgie's chip key (it can't be copied out) or a phone's passkey
+///          (the phone's maker syncs it to its cloud).
 ///   slh:   a post-quantum signer, any EIP-1271 contract. Today LeanKey (leanSPHINCS, the Ethereum Foundation's:
 ///          hashes only, a quantum computer can't forge it). The name is from the first one, SlhSigner (SLH-DSA).
 ///          It stays: a new name would change this contract's bytes and every address made from them.
@@ -11,6 +12,10 @@ pragma solidity 0.8.28;
 ///
 /// The curve key signs the hash itself. The post-quantum key signs slhHash(hash): the hash tied to this chain
 /// and this contract, so a post-quantum signature made for anything else is never an approval here.
+/// Never make `curve` an owner of the same Safe by itself: it signs the Safe's own hash, so every old
+/// signature of its would count alone.
+/// For Safe 1.4.1 and later only. Safe 1.3.0 hands an owner a signed message's own bytes, not tied to the
+/// Safe: two 1.3.0 Safes with this owner would take each other's signed messages (transactions are fine).
 /// No storage, no owner, nothing to change. NOT AUDITED.
 contract BothSigner {
     bytes4 internal constant MAGIC = 0x1626ba7e;
@@ -34,7 +39,7 @@ contract BothSigner {
         return verify(hash, sig) ? MAGIC : bytes4(0xffffffff);
     }
 
-    /// The older form (Safe 1.3.0 and 1.4.1 call this one, with the bytes whose keccak256 is the hash).
+    /// The older form (Safe 1.4.1 calls this one, with the bytes whose keccak256 is the hash).
     function isValidSignature(bytes calldata data, bytes calldata sig) external view returns (bytes4) {
         return verify(keccak256(data), sig) ? bytes4(0x20c13b0b) : bytes4(0xffffffff);
     }

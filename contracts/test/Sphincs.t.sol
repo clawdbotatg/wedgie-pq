@@ -338,6 +338,9 @@ contract SphincsSafeTest is SphincsBase {
         (bytes32 r, bytes32 s) = vm.signP256(KEY, h);
         (bool ok, bytes memory out) = P256.staticcall(abi.encode(h, r, s, x, y));
         if (ok && out.length == 32 && uint256(bytes32(out)) == 1) return;
+        // Real Safes have no stand-in: on Ethereum and Base a missing check must fail here, not hide.
+        // forge's own EVM has the check only with --evm-version osaka.
+        require(block.chainid != 1 && block.chainid != 8453, "0x100 is not P-256 here: run with --evm-version osaka");
         vm.etch(P256, DAIMO.code);
         (ok, out) = P256.staticcall(abi.encode(h, r, s, x, y));
         require(ok && out.length == 32 && uint256(bytes32(out)) == 1, "no P-256 check on this fork");

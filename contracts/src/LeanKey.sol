@@ -10,6 +10,7 @@ interface ILeanSphincs {
 /// zero bytes. No storage, no owner, nothing to change. NOT AUDITED.
 /// The check can't tell what a hash is for. So the signer builds every hash it signs itself, from what it shows
 /// (a Safe transaction's fields), and never signs 32 bytes someone hands it. Lose the key: no way back.
+/// For Safe 1.4.1 and later only: Safe 1.3.0 hands an owner a signed message's own bytes, not tied to the Safe.
 contract LeanKey {
     address public immutable verifier;
     bytes18 public immutable P;
@@ -26,7 +27,7 @@ contract LeanKey {
         return verify(hash, sig) ? bytes4(0x1626ba7e) : bytes4(0xffffffff);
     }
 
-    /// The older form (Safe 1.3.0 and 1.4.1 call this one, with the bytes whose keccak256 is the hash).
+    /// The older form (Safe 1.4.1 calls this one, with the bytes whose keccak256 is the hash).
     function isValidSignature(bytes calldata data, bytes calldata sig) external view returns (bytes4) {
         return verify(keccak256(data), sig) ? bytes4(0x20c13b0b) : bytes4(0xffffffff);
     }

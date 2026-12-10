@@ -62,6 +62,16 @@ A review of the contracts (Claude Mythos, 12-10): nothing wrong in their logic. 
 - A Safe's address is tied to its first owner on every chain where it isn't made yet.
 - Lose either key and the Safe is frozen for good. No way back, by design.
 
+A second round (12-10):
+- Safe 1.4.1 and later only. Safe 1.3.0 hands an owner a signed message's own bytes, not tied to the Safe (read
+  in its handler's code on Etherscan), so two 1.3.0 Safes with one owner would take each other's signed messages.
+  The factory only makes 1.4.1; wedgie.dev won't move an older Safe to this owner.
+- Never make the passkey signer a Safe owner by itself: its old signatures would count alone.
+- A phone's passkey syncs to its maker's cloud. A wedgie's chip key can't be copied out.
+- One one-time key never signs two things: 4,000 signatures from `lsp.c`, grouped by one-time key, none differ.
+- The fork tests now fail on Ethereum and Base if 0x100 doesn't answer (they used a stand-in). Run them with
+  `--evm-version osaka`: `forge test --ffi --evm-version osaka --match-contract SphincsSafeTest --fork-url <Alchemy>`.
+
 ## What's here
 
 | Path | What |
