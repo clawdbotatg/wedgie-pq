@@ -7,6 +7,9 @@ cd contracts
 forge test                # all but the signed fuzzing and the Safe fork test (they skip, and say so)
 forge test --ffi          # adds Fuzz.t.sol: needs python3, cc and OpenSSL 3.5 or newer. About 2 minutes.
 forge test --ffi --match-contract SafeTest --fork-url <an Alchemy URL, Ethereum or Base> -vv
+forge test --ffi --evm-version osaka --match-contract SlhForkTest --fork-url <an Alchemy URL, Ethereum or Base> -vv
+                          # the SLH-DSA both-keys Safe on the real BothSafeFactory and the chain's own P-256 check.
+                          # It fails (never skips, never a stand-in) where 0x100 doesn't answer
 forge test --ffi --match-contract Lean --fork-url <an Alchemy Base URL> -vv        # the leanSphincs-f Safe
 SEPOLIA_RPC_URL=<an Alchemy Sepolia URL> forge test --match-test byte_for_byte      # no --fork-url with this one
 python3 ../tools/acvp_c.py                 # the C signer against NIST's vectors
