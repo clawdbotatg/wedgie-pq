@@ -52,6 +52,9 @@ forge; three: 2^33. So the caller must sign twice and give the signature out onl
 (the same message always gives the same bytes). PQ Safe Signer 14 does. `begin` now refuses a P that is not
 the seed's, `low` refuses a state out of range, and each step zeroes the stack it used.
 
+**Everything Claude Mythos found on 12-10 (contracts, verifier, signer, the wedgie's app) and what is still
+open: [MYTHOS-12-10.md](MYTHOS-12-10.md).** The app has one High finding, not fixed yet.
+
 A review of the contracts (Claude Mythos, 12-10): nothing wrong in their logic. What it asked for, and what was done:
 - An app finds its Safes from its own keys, never from the factory's logs (anyone can emit them). wedgie.dev does.
 - The signer builds every hash it signs from the transaction it shows. PQ Safe Signer does; it has no way to sign
