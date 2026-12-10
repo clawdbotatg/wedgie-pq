@@ -1,4 +1,4 @@
-# Build: make MPY_DIR=/path/to/micropython-v1.29.0 CFLAGS_EXTRA="-I../p2/stubs -ffreestanding -O2"
+# Build: make MPY_DIR=/path/to/micropython-v1.29.0 CFLAGS_EXTRA="-I../p2/stubs -ffreestanding -Os"   (-O2: the same speed, 4.4 KB more)
 MPY_DIR ?= ../../../micropython
 MOD = lsp
 SRC = lsp.c
