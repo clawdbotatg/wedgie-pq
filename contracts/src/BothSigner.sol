@@ -3,12 +3,14 @@ pragma solidity 0.8.28;
 
 /// A Safe owner that is two keys at once: a signature is good only when BOTH say so.
 ///   curve: Safe's passkey signer (P-256). A wedgie's chip key or a phone's passkey: it can't be copied out.
-///   slh:   SlhSigner (SLH-DSA, FIPS 205: hashes only). A quantum computer can't forge it.
-/// Someone who breaks P-256 still needs the SLH-DSA key. Someone who copies the SLH-DSA key, or finds a
-/// fault in its check, still needs the chip. The signature is abi.encode(bytes curveSignature, bytes slhSignature).
+///   slh:   a post-quantum signer, any EIP-1271 contract. Today LeanKey (leanSPHINCS, the Ethereum Foundation's:
+///          hashes only, a quantum computer can't forge it). The name is from the first one, SlhSigner (SLH-DSA).
+///          It stays: a new name would change this contract's bytes and every address made from them.
+/// Someone who breaks P-256 still needs the post-quantum key. Someone who copies the post-quantum key, or finds
+/// a fault in its check, still needs the chip. The signature is abi.encode(bytes curveSignature, bytes pqSignature).
 ///
-/// The curve key signs the hash itself. The SLH-DSA key signs slhHash(hash): the hash tied to this chain and
-/// this contract, so an SLH-DSA signature made for anything else is never an approval here.
+/// The curve key signs the hash itself. The post-quantum key signs slhHash(hash): the hash tied to this chain
+/// and this contract, so a post-quantum signature made for anything else is never an approval here.
 /// No storage, no owner, nothing to change. NOT AUDITED.
 contract BothSigner {
     bytes4 internal constant MAGIC = 0x1626ba7e;
@@ -22,7 +24,7 @@ contract BothSigner {
         slh = slh_;
     }
 
-    /// What the SLH-DSA key signs for `hash`.
+    /// What the post-quantum key signs for `hash`.
     function slhHash(bytes32 hash) public view returns (bytes32) {
         return keccak256(abi.encode(DOMAIN, block.chainid, address(this), hash));
     }
