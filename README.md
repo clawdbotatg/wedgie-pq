@@ -126,7 +126,7 @@ The signature matched `ref/wots.py` exactly.
 
 In use again from 12-10: [SLH-DSA Safe Signer](https://github.com/clawdbotatg/wedgie-slhdsasafe), at
 wedgie.dev/slhdsasafe, beside the default (leanSPHINCS, above). The NIST standard and no signature limit, for a
-signature three times bigger and about ten times the gas.
+signature three times bigger and several times the gas (a send with both keys: 2.85M on Ethereum).
 
 `mp/slh/slh.c`: SLH-DSA signing (NIST FIPS 205), the SHA2-128s and SHA2-128f sets, as a native module
 (7.1 KB, built `-Os`). One key signs any number of times: no counter, no next key. Made in pieces of at most 704
