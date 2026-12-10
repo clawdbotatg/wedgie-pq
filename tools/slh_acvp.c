@@ -28,7 +28,9 @@ int main(int argc, char **argv) {
     size_t msglen = unhex(text, msg);
     slh_root(&c, set, sk_seed, pk_seed, root);
     hex(root, N); printf("\n");
-    slh_begin(&c, set, sk_seed, sk_prf, pk_seed, root, msg, msglen, part);
+    if (!slh_begin(&c, set, sk_seed, sk_prf, pk_seed, root, msg, msglen, part)) {
+        return 5;
+    }
     hex(part, N);
     uint32_t k = c.k, hp = c.hp;        // the last layer wipes the state
     for (uint32_t i = 0; i < k; i++) {

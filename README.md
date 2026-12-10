@@ -124,9 +124,20 @@ The signature matched `ref/wots.py` exactly.
 
 ## SLH-DSA (the standard, one key for good)
 
+In use again from 12-10: [SLH-DSA Safe Signer](https://github.com/clawdbotatg/wedgie-slhdsasafe), at
+wedgie.dev/slhdsasafe, beside the default (leanSPHINCS, above). The NIST standard and no signature limit, for a
+signature three times bigger and about ten times the gas.
+
 `mp/slh/slh.c`: SLH-DSA signing (NIST FIPS 205), the SHA2-128s and SHA2-128f sets, as a native module
-(7.3 KB). One key signs any number of times: no counter, no next key. Made in pieces of at most 704
+(7.1 KB, built `-Os`). One key signs any number of times: no counter, no next key. Made in pieces of at most 704
 bytes, so it fits a wedgie's RAM. OpenSSL verifies its signatures.
+
+Since 12-10, after the reviews of `lsp.c`: `begin` works the root out and refuses a public key that is not the
+seeds' ("not this key"). `check_hash` and `check` read a whole signature back the way a verifier does: the app
+keeps the signature on the wedgie, checks it, and only then sends it. `begin_hash` and `check_hash` take a test
+flag (the context "test", which no contract takes): a new key signs once and is checked before it is saved.
+The steps still check every part twice as they make it; `tools/fault_slh.py` counts a fault that only the last
+check found (3,000 runs: none).
 
 ```sh
 cc -O2 -DSLH_HOST -o /tmp/slhhost mp/slh/slh.c && python3 tools/check_slh.py /tmp/slhhost   # sign in C, verify with OpenSSL

@@ -8,6 +8,9 @@ What may happen:
   same       the very same signature (the bit didn't matter).
   valid      another signature that OpenSSL takes for the same key and message (a flipped randomiser R: every
              check ran on it, it is a signature like any other).
+  last       the steps' own checks passed it and the check of the whole signature at the end (what a wedgie
+             runs before it sends a byte) stopped it. Nothing left the wedgie, but the steps should have found
+             it: counted, and expected to be 0.
 Anything else is the failure: a one-time key may have signed a wrong value, or a second secret came out."""
 import os, random, subprocess, sys
 
@@ -35,7 +38,7 @@ for set_, name, share, steps in ((1, "128f", 0.9, 33 + 22), (0, "128s", 0.1, 14 
     pk = bytes.fromhex(SEED + root)
     assert check_slh.verify(set_, pk, bytes.fromhex(hash32), bytes.fromhex(good)), "OpenSSL doesn't take the unfaulted signature"
     hashes = int(err.split()[-1])
-    count = {"found": 0, "same": 0, "valid": 0}
+    count = {"found": 0, "same": 0, "valid": 0, "last": 0}
     for i in range(n):
         kind = i % 3
         if kind == 0:       # one bit of one hash
@@ -51,11 +54,13 @@ for set_, name, share, steps in ((1, "128f", 0.9, 33 + 22), (0, "128s", 0.1, 14 
             count["same"] += 1
         elif code == 0 and len(out) == 3 and out[0] == root and check_slh.verify(set_, pk, bytes.fromhex(hash32), bytes.fromhex(out[1])):
             count["valid"] += 1
+        elif code == 7:     # every check inside the steps passed it, the whole-signature check at the end stopped it
+            count["last"] += 1
         else:
             bad += 1
             why = "a part that left before the fault was found is NOT what an unfaulted run makes" if code == 4 else "a DIFFERENT signature came out and OpenSSL refuses it" if code == 0 else "exit %d" % code
             print("FAIL %s %s: %s" % (name, env, why))
-    print("%s: %d hashes a signature. %d faults: %d found (what had left was right), %d changed nothing, %d gave another valid signature"
-          % (name, hashes, n, count["found"], count["same"], count["valid"]))
+    print("%s: %d hashes a signature. %d faults: %d found (what had left was right), %d changed nothing, %d gave another valid signature, %d found only by the check of the whole signature at the end"
+          % (name, hashes, n, count["found"], count["same"], count["valid"], count["last"]))
 print("FAILED" if bad else "all ok")
 sys.exit(1 if bad else 0)
