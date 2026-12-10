@@ -52,6 +52,16 @@ forge; three: 2^33. So the caller must sign twice and give the signature out onl
 (the same message always gives the same bytes). PQ Safe Signer 14 does. `begin` now refuses a P that is not
 the seed's, `low` refuses a state out of range, and each step zeroes the stack it used.
 
+A review of the contracts (Claude Mythos, 12-10): nothing wrong in their logic. What it asked for, and what was done:
+- An app finds its Safes from its own keys, never from the factory's logs (anyone can emit them). wedgie.dev does.
+- The signer builds every hash it signs from the transaction it shows. PQ Safe Signer does; it has no way to sign
+  a hash handed to it.
+- Both-keys Safes need the P-256 precompile at 0x100. Ethereum and Base have it (asked 12-10, a good and a bad
+  signature). On a chain without it such a Safe can never sign.
+- A Safe moves to a new owner by adding it, then having it sign the old one off. Never swapOwner. wedgie.dev does.
+- A Safe's address is tied to its first owner on every chain where it isn't made yet.
+- Lose either key and the Safe is frozen for good. No way back, by design.
+
 ## What's here
 
 | Path | What |

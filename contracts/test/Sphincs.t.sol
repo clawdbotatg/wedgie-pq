@@ -520,9 +520,17 @@ contract SphincsSafeTest is SphincsBase {
         address both = f.ensure(x, y, p, root);
         ISafe4 safe = ISafe4(s);
         vm.deal(s, 1 ether);
-        bytes memory swap = abi.encodeCall(ISafe4.swapOwner, (address(1), old, both));
-        (,, bytes memory sig) = lsp(seed, hashOf(safe, 0, swap, s));
-        assertTrue(exec(safe, s, 0, swap, packed(old, sig)));
+        // Never swapOwner: the new owner is added, then IT signs the old one off. A new owner that can't sign
+        // (a wrong key in its contract) then can't lock the Safe (a review, 12-10).
+        bytes memory add = abi.encodeWithSignature("addOwnerWithThreshold(address,uint256)", both, 1);
+        (,, bytes memory sig) = lsp(seed, hashOf(safe, 0, add, s));
+        assertTrue(exec(safe, s, 0, add, packed(old, sig)));
+        assertEq(safe.getOwners()[0], both);
+        bytes memory rm = abi.encodeWithSignature("removeOwner(address,address,uint256)", both, old, 1);
+        bytes32 hr = hashOf(safe, 0, rm, s);
+        (,, bytes memory pq) = lsp(seed, BothSigner(both).slhHash(hr));
+        assertTrue(exec(safe, s, 0, rm, packed(both, abi.encode(curve(KEY, hr), pq))));
+        assertEq(safe.getOwners().length, 1);
         assertEq(safe.getOwners()[0], both);
         bytes32 h = hashOf(safe, 0.25 ether, "", TO);
         (,, bytes memory alone) = lsp(seed, h);

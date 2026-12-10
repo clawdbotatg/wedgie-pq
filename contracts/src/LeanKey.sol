@@ -8,6 +8,8 @@ interface ILeanSphincs {
 /// One leanSPHINCS public key (github.com/ethereum/lean-sphincs), as a Safe owner or as BothSigner's second key.
 /// It holds the key and hands every signature to their verifier. The key signs 36 bytes: the hash, then four
 /// zero bytes. No storage, no owner, nothing to change. NOT AUDITED.
+/// The check can't tell what a hash is for. So the signer builds every hash it signs itself, from what it shows
+/// (a Safe transaction's fields), and never signs 32 bytes someone hands it. Lose the key: no way back.
 contract LeanKey {
     address public immutable verifier;
     bytes18 public immutable P;
