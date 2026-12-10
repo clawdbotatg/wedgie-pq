@@ -41,6 +41,12 @@ Deployed:
   on this factory: the `SlhSigner` and the `BothSigner` go out through the deterministic deployer, so a key's
   `SlhSigner` here is at another address than `SlhSafeFactory`'s. `BothSigner` and this factory are **not
   reviewed yet**: `SlhSigner` is unchanged. Tests: `contracts/test/Both.t.sol`.
+  Checked 12-10 against the leanSPHINCS audit rounds (they read `BothSigner` and a factory of the same shape):
+  no finding needs new bytes. The code on Ethereum and Base is this source's, byte for byte
+  (`test/Pin.t.sol`, `test/SlhFork.t.sol`). The warnings are in the contracts' comments. What the audits ask
+  of the app: both keys only, addresses from the wedgie's own keys (never the `Made` logs), a one-key Safe
+  adds the both-keys owner and that owner signs the old one off (never `swapOwner`), Safe 1.4.1 and later,
+  Ethereum and Base only (the P-256 check at 0x100). A both-keys send: 2.85M gas on Ethereum, 2.98M on Base.
 - The first factory (11-30), `0xc7bdA0EF354ff3F547c0DFa15Cd56cfdD6746f62`, is still there and its Safes still
   work. It has F8 and F13. The same key has a different owner contract and different Safes under each factory.
 - It uses Safe 1.4.1: SafeL2 `0x29fcB43b46531BcA003ddC8FCB67FFE91900C762`, proxy factory

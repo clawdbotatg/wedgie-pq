@@ -4,7 +4,17 @@ pragma solidity 0.8.28;
 /// A Safe owner that is an SLH-DSA key (FIPS 205, SHA2-128s or SHA2-128f) instead of an elliptic-curve key.
 /// The Safe asks it "is this signature good?" (EIP-1271). It checks an SLH-DSA signature of the 32-byte
 /// hash, as a plain message with no context, by the one public key it was made with. The key never changes.
-/// Every hash goes through the SHA-256 precompile.
+/// Every hash goes through the SHA-256 precompile. No storage, no owner, nothing to change. NOT AUDITED.
+///
+/// Use it as BothSigner's second key (BothSafeFactory), never as a Safe's owner alone: alone, a copy of the
+/// key or a fault in this check moves the money. wedgie.dev/slhdsasafe makes both-key Safes only.
+/// The check can't tell what a hash is for. So the signer builds every hash it signs itself, from what it shows
+/// (a Safe transaction's fields), and never signs 32 bytes someone hands it. As BothSigner's second key it
+/// signs BothSigner.slhHash(hash): the hash tied to the chain and that contract.
+/// Lose the key: no way back. The Safe is frozen for good unless it has another owner.
+/// For Safe 1.4.1 and later only: Safe 1.3.0 hands an owner a signed message's own bytes, not tied to the Safe.
+/// pkSeed and pkRoot are the PUBLIC key's two halves. Never the secret seed. Reading them proves nothing about
+/// a contract: only its address does (worked out from the key and this exact code, test/Pin.t.sol).
 contract SlhSigner {
     bytes16 public immutable pkSeed;
     bytes16 public immutable pkRoot;
@@ -22,7 +32,8 @@ contract SlhSigner {
         return verify(hash, sig) ? bytes4(0x1626ba7e) : bytes4(0xffffffff);
     }
 
-    /// The older form (Safe 1.3.0 and 1.4.1 call this one, with the bytes whose keccak256 is the hash).
+    /// The older form (Safe 1.4.1 calls this one, with the bytes whose keccak256 is the hash. Safe 1.3.0 calls it
+    /// too, but with a signed message's own bytes: not for 1.3.0).
     function isValidSignature(bytes calldata data, bytes calldata sig) external view returns (bytes4) {
         return verify(keccak256(data), sig) ? bytes4(0x20c13b0b) : bytes4(0xffffffff);
     }

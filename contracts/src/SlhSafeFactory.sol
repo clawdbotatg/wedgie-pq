@@ -17,6 +17,12 @@ interface ISafeSetup {
 /// the key, n, this factory's address and SlhSigner's exact code (so: the compiler and settings in foundry.toml,
 /// which are pinned). Anyone can work them out before anything is made, and anyone may make them. Deployed
 /// with the deterministic deployer, salt 0: anyone can put this factory at the same address on any chain.
+///
+/// OLD (PQ Safe Signer 12 and before). A one-key Safe: a copy of the SLH-DSA key, or a fault in its check, moves
+/// the money. Make no new Safe here. A Safe made here moves to both keys (BothSafeFactory.ensure): it adds the
+/// both-keys owner, then that owner signs this one off (never swapOwner). On a chain where such a Safe isn't
+/// made yet, anyone can make it at the same address with this one key as its owner: the old owner stays the
+/// owner there. Lose the key: no way back. A log is no proof a Safe is yours. NOT AUDITED.
 contract SlhSafeFactory {
     address public constant SAFE_FACTORY = 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67;
     address public constant SAFE_L2 = 0x29fcB43b46531BcA003ddC8FCB67FFE91900C762;
