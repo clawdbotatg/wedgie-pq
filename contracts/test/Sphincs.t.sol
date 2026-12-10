@@ -93,9 +93,9 @@ contract SphincsTest is SphincsBase {
     /// The vendored bytes are the ones this repo's addresses were worked out from. Each pin in two halves: the
     /// commit hook takes 64 hex digits in a row for a key.
     function test_the_code_is_pinned() public {
-        assertEq(keccak256(LeanSphincsCode.CODE), bytes32(abi.encodePacked(bytes16(0x563e1d5563715b8c3769526fa7ef2ef6), bytes16(0x119ac0d6e656a41bfd5641b97044b90b))));
+        assertEq(keccak256(LeanSphincsCode.CODE), bytes32(abi.encodePacked(bytes16(0x19110b7acd1169636dc2102903f46a1f), bytes16(0xc8f9d0664323e01649dd6d7aa29b5d90))));
         assertEq(keccak256(type(LeanKey).creationCode), bytes32(abi.encodePacked(bytes16(0x1c075a1058e958cb585f4b15c9e0790e), bytes16(0xad530db33844deeaa09dc99653842d48))));
-        assertEq(deploy(LeanSphincsCode.CODE).code.length, 11582);
+        assertEq(deploy(LeanSphincsCode.CODE).code.length, 11581);
     }
 
     function test_the_verifier_takes_the_wedgies_signature() public {

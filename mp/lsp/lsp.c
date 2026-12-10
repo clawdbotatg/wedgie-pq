@@ -1,6 +1,6 @@
 // leanSPHINCS (github.com/ethereum/lean-sphincs): the signer, for a wedgie (RP2040, MicroPython native module)
 // and for a host test. The scheme is theirs, unchanged: formal/Scheme/Spec.lean there, followed here through
-// their Python signer (evm/sphincs.py), at 164608f. A signature made here is the one their signer makes for the
+// their Python signer (evm/sphincs.py), at 1758c48. A signature made here is the one their signer makes for the
 // same seed and message, byte for byte, and their verifier (evm/src/LeanSphincs.sol) takes it.
 //
 // The "standard users" profile: the signer keeps the first 2^10 leaves of the top tree. A wedgie keeps those

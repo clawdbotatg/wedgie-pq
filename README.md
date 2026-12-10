@@ -17,7 +17,7 @@ Prototype. Not audited. Don't put money on it.
 ## leanSPHINCS (the Ethereum Foundation's): what a wedgie signs with now (12-09)
 
 [ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs): a hash-based signature for Ethereum with a
-Lean 4 proof that the scheme is secure. Under audit there, it may change. Used here at commit 164608f.
+Lean 4 proof that the scheme is secure. Under audit there, it may change. Used here at commit 1758c48.
 
 - `mp/lsp/lsp.c`: the signer, for a wedgie and for this computer. Their scheme, unchanged: it gives their four
   test vectors byte for byte, and key making costs exactly the 565,258 permutations their proof states. A wedgie
@@ -33,7 +33,7 @@ Lean 4 proof that the scheme is secure. Under audit there, it may change. Used h
   on it and no Safe ever asks it anything. NOT AUDITED.
 
 On Ethereum and Base (deterministic deployer, salt 0), both verified on Etherscan and Basescan:
-the verifier `0xE8Af336614708DBd2fe73dA93c9ba06BDc8451c5`, the factory `0xEAbF6564340eFBCbee0847a077aDdaf309952234`.
+the verifier `0x141120F50842B1334d7237d300cc5Dd003eA28cD`, the factory `0x5851516b5f65f1fDE632568F0dc6e35F81A8cc44`.
 
 ```
 python3 tools/check_lsp.py path/to/lean-sphincs [--python]   # their 4 vectors; --python: their Python signer, a random key

@@ -1,5 +1,5 @@
 """The leanSPHINCS signer (mp/lsp/lsp.c) against ethereum/lean-sphincs's own answers.
-  python3 tools/check_lsp.py path/to/lean-sphincs [--python]      (a checkout; checked at 164608f)
+  python3 tools/check_lsp.py path/to/lean-sphincs [--python]      (a checkout; checked at 1758c48)
 1. The four accepted vectors of their EVM test (evm/test/LeanSphincs.t.sol, made by their Python signer from
    the two seeds in evm/gen.py): the same public key and the same signature, byte for byte. Not copied here.
 2. --python: their Python signer (evm/sphincs.py), a random key and message: the same bytes. A few minutes."""
